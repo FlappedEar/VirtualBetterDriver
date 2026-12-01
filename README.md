@@ -24,5 +24,6 @@ JDK 17 (the toolchain) and 21. Clone with `git clone --recurse-submodules`.
 ./gradlew :cli:installDist     # cli/build/install/vbd/bin/vbd(.bat)
 ```
 
-On the sim PC: `vbd live-vars` while iRacing is on track lists the live variables, and
+On the sim PC, the CI artifact `VirtualBetterDriver-windows` needs no Java: `VirtualBetterDriver.exe` is the app
+and `vbd.exe` next to it is the command line (run it from a terminal). `vbd live-vars` while iRacing is on track lists the live variables, and
 `vbd to-vbo <file.ibt>` makes a VBO that BetterDriver imports (Sessions, Import).

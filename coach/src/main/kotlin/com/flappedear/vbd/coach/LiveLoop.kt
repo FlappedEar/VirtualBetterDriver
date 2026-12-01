@@ -2,6 +2,7 @@ package com.flappedear.vbd.coach
 
 import com.flappedear.betterdriver.transfer.foreign.ImportedSession
 import com.flappedear.vbd.bridge.IracingSampleReader
+import com.flappedear.vbd.iracing.IrsdkFormatException
 import com.flappedear.vbd.iracing.LiveTelemetry
 import com.flappedear.vbd.iracing.SessionFacts
 import com.flappedear.vbd.iracing.Variables
@@ -31,7 +32,13 @@ class LiveLoop(
             }
             waiting = false
             status("iRacing found")
-            live.use { follow(it, stop) }
+            // A header that makes no sense must not end the loop (FBBD-495): say so and open it again.
+            try {
+                live.use { follow(it, stop) }
+            } catch (e: IrsdkFormatException) {
+                status("iRacing telemetry unreadable: ${e.message}")
+                Thread.sleep(RetryMillis)
+            }
         }
     }
 
@@ -45,8 +52,9 @@ class LiveLoop(
         try {
             while (!stop()) {
                 val fresh = live.waitForData(WaitMillis)
-                val header = live.header()
-                if (!header.connected) {
+                // Null while the sim is loading and has not filled in the header yet (FBBD-495).
+                val header = live.headerOrNull()
+                if (header == null || !header.connected) {
                     end()
                     // The sim closed: the memory may go with it, so open it again.
                     if (!fresh) return

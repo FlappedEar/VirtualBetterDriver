@@ -29,6 +29,12 @@ class LiveTelemetry private constructor(
         return h
     }
 
+    /**
+     * The header, or null while iRacing has the memory open but has not filled it in yet (FBBD-495):
+     * the sim starts with a buffer count of 0 until a session is loaded.
+     */
+    fun headerOrNull(): IrsdkHeader? = if (memory.getInt(NumBufOffset) == 0) null else header()
+
     /** The variables, read again only when the session changes. */
     fun variables(header: IrsdkHeader = header()): Variables {
         val cached = cachedVariables
@@ -50,7 +56,7 @@ class LiveTelemetry private constructor(
 
     /** A copy of the newest row and its tick, or null while the sim is not connected or kept writing it. */
     fun latest(): Pair<Int, Row>? {
-        val h = header()
+        val h = headerOrNull() ?: return null
         if (!h.connected) return null
         repeat(CopyAttempts) {
             val buf = h.latest
@@ -88,6 +94,8 @@ class LiveTelemetry private constructor(
         private const val Synchronize = 0x00100000
         private const val WaitObject0 = 0
         private const val CopyAttempts = 3
+        /** Where the header keeps its buffer count. */
+        private const val NumBufOffset = 32
 
         val supported: Boolean get() = System.getProperty("os.name").orEmpty().startsWith("Windows")
 

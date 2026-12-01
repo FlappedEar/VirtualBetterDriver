@@ -35,18 +35,29 @@ jobs:
           name: vbd-cli
           path: cli/build/distributions/*.zip
       # The Windows app (FBBD-494): an app image, VirtualBetterDriver.exe with its own Java, no installer.
+      # vbd.exe (FBBD-495) is the CLI as a console launcher on the same Java: the image's runtime has no java.exe.
       - name: Windows app
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
           ./gradlew :app:installDist :cli:installDist
+          $in = "app/build/jpackage-input"
+          New-Item -ItemType Directory -Force $in | Out-Null
+          Copy-Item app/build/install/VirtualBetterDriver/lib/* $in -Force
+          Copy-Item cli/build/install/vbd/lib/* $in -Force
+          Set-Content app/build/vbd-launcher.properties "main-jar=cli.jar`nmain-class=com.flappedear.vbd.cli.MainKt`nwin-console=true"
           $jdk = $env:JAVA_HOME_17_X64
           & "$jdk\bin\jpackage.exe" --type app-image --name VirtualBetterDriver `
-            --input app/build/install/VirtualBetterDriver/lib --main-jar app.jar `
+            --input $in --main-jar app.jar `
             --main-class com.flappedear.vbd.app.MainKt --app-version 0.1.0 `
+            --add-launcher vbd=app/build/vbd-launcher.properties `
             --vendor FlappedEar --dest app/build/package
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item cli/build/install/vbd -Destination app/build/package/VirtualBetterDriver/cli -Recurse
+          $help = & app/build/package/VirtualBetterDriver/vbd.exe --help | Out-String
+          if ($LASTEXITCODE -ne 2 -or $help -notmatch "Virtual BetterDriver tools") {
+            Write-Error "vbd.exe --help failed (exit $LASTEXITCODE): $help"; exit 1
+          }
+          $global:LASTEXITCODE = 0
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'windows-latest'
         with:
