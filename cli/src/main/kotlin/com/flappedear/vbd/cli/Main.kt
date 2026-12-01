@@ -23,6 +23,20 @@ private const val Usage = """Virtual BetterDriver tools
   vbd vars <file.ibt>             List an .ibt file's variables and session
   vbd to-vbo <file.ibt> [out.vbo] [--rate <Hz>]
                                   Convert an .ibt file to a VBO file BetterDriver imports (default 20 Hz)
+  vbd coach [options]             Coach live in iRacing and record each session (Windows); Enter stops
+  vbd replay <file.ibt> [options] Drive an .ibt file again with the coach and keep it as a session
+  vbd voices                      List Windows' voices and audio outputs (Windows)
+
+Coach options:
+  --lang pl|en                    Language of the cues (default pl)
+  --verbosity off|laps|focus|full What the coach says (default focus: three corners and lap times)
+  --voice <name>                  Windows voice (see vbd voices; default: Windows' own)
+  --output <name>                 Audio output (see vbd voices; default: Windows' own)
+  --delay <ms>                    Audio delay the cues are timed for (default 0)
+  --learning-laps <n>             Laps before the first cue at a new track (default 3)
+  --data <folder>                 Where sessions and tracks are kept (default %LOCALAPPDATA%\VirtualBetterDriver)
+  --speed <x>                     replay: 1 real time with the voice (default), 0 as fast as possible
+  --quiet                         Print the cues instead of saying them
 """
 
 fun main(args: Array<String>) {
@@ -31,6 +45,9 @@ fun main(args: Array<String>) {
             "live-vars" -> liveVars()
             "vars" -> vars(Path.of(args.getOrNull(1) ?: usage()))
             "to-vbo" -> toVbo(args.drop(1))
+            "coach" -> coach(args.drop(1))
+            "replay" -> replay(args.drop(1))
+            "voices" -> voices()
             else -> usage()
         }
     } catch (e: Exception) {

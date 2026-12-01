@@ -1,0 +1,251 @@
+package com.flappedear.vbd.app
+
+import com.flappedear.betterdriver.coach.CoachStatus
+import com.flappedear.betterdriver.coach.CoachVoiceOut
+import com.flappedear.betterdriver.coach.CueSound
+import com.flappedear.betterdriver.coach.CueSoundStart
+import com.flappedear.betterdriver.timing.live.placeName
+import com.flappedear.betterdriver.transfer.foreign.ImportedSession
+import com.flappedear.vbd.bridge.IracingSample
+import com.flappedear.vbd.coach.Drive
+import com.flappedear.vbd.coach.IbtReplay
+import com.flappedear.vbd.coach.LiveLoop
+import com.flappedear.vbd.coach.SimStore
+import com.flappedear.vbd.coach.voice.JavaSoundPlayer
+import com.flappedear.vbd.coach.voice.SapiRenderer
+import com.flappedear.vbd.coach.voice.SimVoice
+import com.flappedear.vbd.iracing.IbtFile
+import com.flappedear.vbd.iracing.LiveTelemetry
+import com.flappedear.vbd.iracing.SessionFacts
+import java.io.File
+import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** What the window shows; every call comes from a background thread. */
+interface EngineListener {
+    /** iRacing's state, in a few words. */
+    fun connection(text: String, connected: Boolean)
+
+    /** A drive started at [track] in [car]; [replay] when it is an .ibt file. */
+    fun driveStarted(track: String, car: String, replay: Boolean)
+
+    /** The drive ended, with what became of it. */
+    fun driveEnded(text: String)
+
+    /** A lap ended in [lapMicros]; [bestMicros] is the drive's best so far. */
+    fun lap(number: Int, lapMicros: Long, bestMicros: Long)
+
+    /** The lap running now, and the car's speed. */
+    fun running(lapMicros: Long?, speedKmh: Double, throttlePct: Double, brakePct: Double, gear: Int)
+
+    /** The coach said [text]. */
+    fun cue(text: String)
+
+    fun coachStatus(status: CoachStatus)
+
+    /** About the cue clips or the voice. */
+    fun voiceNote(text: String)
+
+    /** The sessions in the store changed. */
+    fun sessionsChanged()
+}
+
+/**
+ * The app's work behind the window (FBBD-494): it follows iRacing ([LiveLoop]) and coaches and records
+ * each session, replays and imports .ibt files, and keeps the Windows voice. Settings apply from the
+ * next drive.
+ */
+class Engine(val store: SimStore, private val listener: EngineListener) {
+    private val settingsFile = File(store.dir, "settings.properties")
+
+    @Volatile
+    var settings: AppSettings = AppSettings.load(settingsFile)
+        private set
+
+    @Volatile
+    var muted = false
+
+    private val stop = AtomicBoolean(false)
+    private val busy = AtomicBoolean(false)
+
+    @Volatile
+    private var voice: SimVoice? = null
+
+    fun update(s: AppSettings) {
+        settings = s
+        s.save(settingsFile)
+        if (!busy.get()) newVoice()
+    }
+
+    fun start() {
+        newVoice()
+        if (!LiveTelemetry.supported) {
+            listener.connection("Na żywo tylko na Windowsie z iRacingiem", false)
+            return
+        }
+        Thread({ runLive() }, "iracing").apply { isDaemon = true }.start()
+    }
+
+    fun close() {
+        stop.set(true)
+        voice?.close()
+    }
+
+    private fun newVoice() {
+        voice?.close()
+        voice = null
+        if (!SapiRenderer.supported) {
+            listener.voiceNote("Głos Windows niedostępny: wskazówki tylko na ekranie")
+            return
+        }
+        val s = settings
+        val v = SimVoice(SapiRenderer(s.voice), JavaSoundPlayer(s.output), s.language, store.clipsDir)
+        voice = v
+        listener.voiceNote("Przygotowuję klipy głosu…")
+        v.prepare { r ->
+            r.onSuccess { listener.voiceNote("Głos gotowy ($it klipów)") }
+                .onFailure { listener.voiceNote("Klipy niegotowe (${it.message}): wskazówki mówione na bieżąco") }
+        }
+    }
+
+    /** Says a sample cue now, to check the voice and the output. */
+    fun testVoice() {
+        val v = voice ?: return listener.voiceNote("Głos Windows niedostępny")
+        val text = if (settings.language == com.flappedear.betterdriver.coach.CoachLanguage.Polish) {
+            "Zakręt 5, hamuj 10 metrów później"
+        } else {
+            "Turn 5, brake 10 metres later"
+        }
+        v.say(text, object : CueSound {
+            override fun started(start: CueSoundStart) = Unit
+
+            override fun ended(tMicros: Long, end: String) {
+                if (end != "done") listener.voiceNote("Próba głosu: $end")
+            }
+        })
+    }
+
+    /** The voice the coach uses: muted, it says nothing; every cue is shown. */
+    private inner class Shown(private val v: CoachVoiceOut?) : CoachVoiceOut {
+        override val speaking: Boolean get() = v?.speaking ?: false
+
+        override fun say(text: String, sound: CueSound): Boolean {
+            listener.cue(text)
+            if (muted || v == null) {
+                sound.started(CueSoundStart(0, SimVoice.LivePath, SimVoice.Route, "muted"))
+                sound.ended(0, "done")
+                return true
+            }
+            return v.say(text, sound)
+        }
+    }
+
+    private fun drive(facts: SessionFacts, utc: (Double) -> Long, realTime: Boolean, coached: Boolean, replay: Boolean): Drive {
+        val s = settings
+        val v = voice
+        val clips = v?.clipsReady == true
+        val laps = LapWatch()
+        listener.driveStarted(
+            listOfNotNull(facts.trackDisplayName, facts.trackConfigName).joinToString(" · ").ifEmpty { "?" },
+            facts.carName ?: "?",
+            replay,
+        )
+        return Drive(
+            store, facts, utc, s.coach(clips), if (coached) Shown(v) else null,
+            if (clips) SimVoice.ClipPath else SimVoice.LivePath, v?.let { JavaSoundPlayer(s.output).output } ?: "none",
+            realTime = realTime, onStatus = listener::coachStatus, onSample = laps::sample,
+        ).also { d -> v?.now = d::now }
+    }
+
+    private fun describe(made: Result<ImportedSession?>): String = made.fold(
+        onSuccess = { s ->
+            s?.let { "Zapisano sesję: ${it.detection.placeName ?: "bez toru"}" } ?: "Sesja za krótka, nie zapisano"
+        },
+        onFailure = { "Nie zapisano: ${it.message}" },
+    )
+
+    private fun runLive() {
+        LiveLoop(
+            begin = { facts, utc ->
+                busy.set(true)
+                listener.connection("iRacing połączony", true)
+                drive(facts, utc, realTime = true, coached = true, replay = false)
+            },
+            ended = { _, made ->
+                busy.set(false)
+                listener.driveEnded(describe(made))
+                listener.sessionsChanged()
+            },
+            status = { text ->
+                when (text) {
+                    "waiting for iRacing" -> listener.connection("Czekam na iRacing", false)
+                    "iRacing found" -> listener.connection("iRacing uruchomiony", true)
+                    else -> listener.connection(text, true)
+                }
+            },
+        ).run { stop.get() }
+    }
+
+    /**
+     * Replays [file] in the background: with the coach in real time ([coached]), or as fast as possible
+     * without it, which only adds it as a session (import).
+     */
+    fun replay(file: Path, coached: Boolean, done: (String) -> Unit) {
+        if (!busy.compareAndSet(false, true)) return done("Trwa inna sesja")
+        Thread({
+            val text = runCatching {
+                IbtFile.open(file).use { ibt ->
+                    val d = IbtReplay.replay(ibt, if (coached) 1.0 else 0.0) { facts, utc ->
+                        drive(facts, utc, realTime = coached, coached = coached, replay = true)
+                    }
+                    describe(runCatching { d.finish() })
+                }
+            }.getOrElse { "Nie udało się: ${it.message}" }
+            busy.set(false)
+            listener.driveEnded(text)
+            listener.sessionsChanged()
+            done(text)
+        }, "replay").apply { isDaemon = true }.start()
+    }
+
+    /** Lap times from iRacing's lap count, for the screen; the session itself is timed by BetterDriver. */
+    private inner class LapWatch {
+        private var lap = Double.NaN
+        private var lapStart = Double.NaN
+        private var best = Long.MAX_VALUE
+        private var lastShown = 0L
+
+        fun sample(s: IracingSample) {
+            if (!s.onTrack || !s.sessionTime.isFinite()) {
+                lap = Double.NaN
+                lapStart = Double.NaN
+                return
+            }
+            if (s.lap.isFinite() && s.lap != lap) {
+                if (!lap.isNaN() && s.lap == lap + 1 && !lapStart.isNaN() && !s.onPitRoad) {
+                    val micros = ((s.sessionTime - lapStart) * MicrosPerSecond).toLong()
+                    if (micros < best) best = micros
+                    listener.lap(lap.toInt(), micros, best)
+                }
+                // A lap that started anywhere but the line (out of the pits, a reset) is not timed.
+                lapStart = if (lap.isNaN()) Double.NaN else s.sessionTime
+                lap = s.lap
+            }
+            val now = System.nanoTime()
+            if (now - lastShown > ShowEveryNanos) {
+                lastShown = now
+                listener.running(
+                    lapStart.takeIf { !it.isNaN() }?.let { ((s.sessionTime - it) * MicrosPerSecond).toLong() },
+                    s.speedMs * KmhPerMs, s.throttle * Percent, s.brake * Percent, s.gear.toInt(),
+                )
+            }
+        }
+    }
+
+    private companion object {
+        const val MicrosPerSecond = 1_000_000.0
+        const val ShowEveryNanos = 100_000_000L
+        const val KmhPerMs = 3.6
+        const val Percent = 100.0
+    }
+}

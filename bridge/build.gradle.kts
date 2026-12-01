@@ -3,6 +3,7 @@ dependencies {
     api(project(":iracing"))
     api(libs.betterdriver.recorder)
     api(libs.betterdriver.transfer)
+    api(libs.betterdriver.timing)
 }
 
 dependencies {

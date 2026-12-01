@@ -22,4 +22,4 @@ rootProject.name = "VirtualBetterDriver"
 System.setProperty("org.gradle.project.betterdriver.coreOnly", "true")
 includeBuild("betterdriver")
 
-include(":iracing", ":bridge", ":cli")
+include(":iracing", ":bridge", ":coach", ":cli", ":app")
