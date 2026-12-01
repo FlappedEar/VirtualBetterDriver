@@ -48,6 +48,8 @@ class DeadReckoningTest {
         jumpAt: Double = Double.NaN,
         /** Seconds on the pit lane, still on track (the line is crossed there out of the pits). */
         pitLane: ClosedFloatingPointRange<Double>? = null,
+        /** When a reset puts the car 20 m past the line, mid-lap. */
+        resetToLineAt: Double = Double.NaN,
     ): List<IracingSample> {
         val random = Random(7)
         val speed = 40.0
@@ -55,7 +57,12 @@ class DeadReckoningTest {
         return (0 until (laps * length / speed / dt).toInt()).map { n ->
             val t = n * dt
             // A reset puts the car 500 m further on, without driving there.
-            val dist = 300 + speed * t + if (jumpAt.isFinite() && t > jumpAt) 500.0 else 0.0
+            val raw = 300 + speed * t + if (jumpAt.isFinite() && t > jumpAt) 500.0 else 0.0
+            val dist = if (resetToLineAt.isFinite() && t > resetToLineAt) {
+                raw - (300 + speed * resetToLineAt) % length + 20
+            } else {
+                raw
+            }
             val (xy, heading) = pointAt(dist)
             val g = frame.toGeo(xy)
             val inPit = pitAt.isFinite() && t in pitAt..pitAt + 20
@@ -171,5 +178,16 @@ class DeadReckoningTest {
         val three = DeadReckoning(anchor)
         drive(3, pitLane = pitLane).forEach { three.place(it) }
         assertTrue(three.ready, "the next whole lap on the track is the reference")
+    }
+
+    @Test
+    fun `a reset to just past the line mid-lap does not end the reference lap`() {
+        var kept: TrackPath? = null
+        val dr = DeadReckoning(anchor, onPath = { kept = it })
+        // 30 s (1200 m) into the lap after the first crossing, the car is put 20 m past the line.
+        val first = (length - 300) / 40
+        drive(4, resetToLineAt = first + 30).forEach { dr.place(it) }
+        val path = assertNotNull(kept, "a whole lap later made the path")
+        assertTrue(path.dists.last() > length - 50, "a whole lap: ${path.dists.last()} of $length m")
     }
 }
