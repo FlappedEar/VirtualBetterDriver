@@ -1,6 +1,7 @@
 package com.flappedear.vbd.coach
 
 import com.flappedear.vbd.bridge.DeadReckoning
+import com.flappedear.vbd.bridge.TrackPaths
 import com.flappedear.vbd.bridge.IbtImport
 import com.flappedear.vbd.bridge.IracingSampleReader
 import com.flappedear.vbd.iracing.IbtFile
@@ -16,6 +17,8 @@ object IbtReplay {
     fun replay(
         ibt: IbtFile,
         speed: Double,
+        /** Track paths kept between sessions (FBBD-499); none: each replay draws its own. */
+        paths: TrackPaths? = null,
         begin: (facts: SessionFacts, utcMicros: (sessionTime: Double) -> Long) -> Drive,
     ): Drive {
         require(speed >= 0) { "speed must not be negative" }
@@ -24,7 +27,7 @@ object IbtReplay {
         val facts = SessionFacts.of(ibt.sessionInfo)
         // Positions worked out as live (FBBD-498), not the file's Lat/Lon: one track id must not hold two
         // shapes, and a replay then tests what a live drive does.
-        val positions = if (reader.canDeadReckon) DeadReckoning(LiveLoop.anchorOf(facts)) else null
+        val positions = if (reader.canDeadReckon) LiveLoop.positionsFor(facts, paths) else null
         val startUtc = ibt.disk.sessionStartDate * MicrosPerSecond
         val drive = begin(facts) { t ->
             startUtc + ((t - ibt.disk.sessionStartTime) * MicrosPerSecond).toLong()

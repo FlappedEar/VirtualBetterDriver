@@ -181,10 +181,12 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
                     "waiting for iRacing" -> listener.connection("Czekam na iRacing", false)
                     "iRacing found" -> listener.connection("iRacing uruchomiony", true)
                     // FBBD-496: no Lat/Lon live, so the first whole lap sets the path.
+                    LiveLoop.KnownPathStatus -> listener.connection("Jazda: tor znany, nagrywanie od startu", true)
                     LiveLoop.DeadReckoningStatus -> listener.connection("Jazda: nagrywanie od drugiego pełnego okrążenia", true)
                     else -> listener.connection(text, true)
                 }
             },
+            paths = store.paths,
         ).run { stop.get() }
     }
 
@@ -197,7 +199,7 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
         Thread({
             val text = runCatching {
                 IbtFile.open(file).use { ibt ->
-                    val d = IbtReplay.replay(ibt, if (coached) 1.0 else 0.0) { facts, utc ->
+                    val d = IbtReplay.replay(ibt, if (coached) 1.0 else 0.0, store.paths) { facts, utc ->
                         drive(facts, utc, realTime = coached, coached = coached, replay = true)
                     }
                     describe(runCatching { d.finish() })

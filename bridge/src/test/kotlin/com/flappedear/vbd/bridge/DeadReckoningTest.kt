@@ -11,6 +11,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class DeadReckoningTest {
@@ -109,5 +110,30 @@ class DeadReckoningTest {
         val results = PositionCheck.run(drive(5, jumpAt = jumpAt).asSequence(), anchor)
             .single { it.heading == DeadReckoning.Heading.YawLeft }
         assertTrue(results.maxMeters < 5.0, "$results")
+    }
+
+    @Test
+    fun `the kept path puts the line at the anchor and gives the next session positions at once`() {
+        var kept: TrackPath? = null
+        val first = DeadReckoning(anchor, onPath = { kept = it })
+        val firstPlaced = drive(3).map(first::place)
+        val path = assertNotNull(kept, "the first whole lap made a path")
+        assertTrue(path.points.first().length() < 1.0, "the line is at the anchor: ${path.points.first()}")
+
+        val dir = kotlin.io.path.createTempDirectory("paths").toFile()
+        TrackPaths(dir).save("ir-1", path)
+        val loaded = assertNotNull(TrackPaths(dir).load("ir-1"))
+        assertEquals(path.dists.size, loaded.dists.size)
+
+        val second = DeadReckoning(anchor, known = loaded)
+        val secondPlaced = drive(2).map(second::place)
+        assertTrue(secondPlaced.drop(1).all { it.hasPosition }, "positions from the first sample")
+        // Both drives are the same: where both have positions, they are the same place.
+        val both = secondPlaced.indices.filter { secondPlaced[it].hasPosition && firstPlaced[it].hasPosition }
+        assertTrue(both.size > 100, "both placed for a while")
+        for (i in both) {
+            val gap = (frame.toXy(firstPlaced[i].lat, firstPlaced[i].lon) - frame.toXy(secondPlaced[i].lat, secondPlaced[i].lon)).length()
+            assertTrue(gap < 3.0, "gap $gap m at ${secondPlaced[i].sessionTime} s")
+        }
     }
 }

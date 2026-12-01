@@ -31,6 +31,23 @@ object SimTracks {
         return "ir-" + name.take(Track.MaxIdChars - IdPrefixChars).trim('-').ifEmpty { "track" }
     }
 
+    /**
+     * The id of the BetterDriver track the coach learns at: [facts]' track and car (FBBD-499), since
+     * braking points and speeds belong to a car. The layout ([id]) is shared by every car.
+     */
+    fun coachId(facts: SessionFacts): String {
+        val car = slug(facts.carName ?: return id(facts))
+        return (id(facts) + "-" + car).take(Track.MaxIdChars).trim('-')
+    }
+
+    /** The name the driver sees for [coachId]: the track and the car. */
+    fun coachName(facts: SessionFacts): String =
+        (name(facts) + (facts.carName?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "")).take(Track.MaxNameChars)
+
+    private fun slug(text: String) =
+        text.lowercase().map { if (it.isLetterOrDigit() && it.code < MaxAscii) it else '-' }.joinToString("")
+            .replace(Regex("-+"), "-").trim('-')
+
     /** The name the driver sees: the track and its layout, as iRacing names them. */
     fun name(facts: SessionFacts): String = listOfNotNull(
         facts.trackDisplayName ?: facts.trackName,
@@ -60,12 +77,12 @@ object SimTracks {
     }
 
     /**
-     * A track for [facts] with [line] as its start/finish. It is found by its id, never by place, so its
+     * A track for [facts] (its car's own, [coachId]) with [line] as its start/finish. It is found by its id, never by place, so its
      * radius is BetterDriver's largest: every corner of a long track, such as the Nordschleife, is in it.
      */
     fun track(facts: SessionFacts, line: TrackLine): Track = Track(
-        id = id(facts),
-        name = name(facts),
+        id = coachId(facts),
+        name = coachName(facts),
         center = GeoPoint((line.left.lat + line.right.lat) / 2, (line.left.lon + line.right.lon) / 2),
         layout = facts.trackConfigName.orEmpty().take(Track.MaxNameChars),
         radiusMeters = Track.MaxRadiusMeters,

@@ -143,6 +143,7 @@ internal fun coach(args: List<String>): Int {
             },
             ended = { _, made -> println("Session ended: ${describe(made)}") },
             status = { println(it) },
+            paths = store.paths,
         ).run { stop.get() }
     } finally {
         voice?.close()
@@ -160,7 +161,7 @@ internal fun replay(args: List<String>): Int {
     val voice = if (realTime) windowsVoice(o, store) else null
     val drive = try {
         IbtFile.open(path).use { ibt ->
-            IbtReplay.replay(ibt, o.speed) { facts, utc ->
+            IbtReplay.replay(ibt, o.speed, store.paths) { facts, utc ->
                 println("Replaying ${path.fileName}: ${facts.trackDisplayName} ${facts.trackConfigName.orEmpty()}, ${facts.carName}")
                 Drive(
                     store, facts, utc, o.settings(voice?.clipsReady == true), voice ?: PrintedVoice(),
