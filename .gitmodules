@@ -1,0 +1,3 @@
+[submodule "betterdriver"]
+	path = betterdriver
+	url = https://github.com/FlappedEar/BetterDriver
