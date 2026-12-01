@@ -8,6 +8,7 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -37,7 +38,8 @@ class DeadReckoningTest {
     }
 
     /** [laps] laps at 40 m/s and 60 Hz; yaw anticlockwise from east, as [DeadReckoning.Heading.YawLeft] reads it. */
-    private fun drive(laps: Int, speedError: Double = 1.0, pitAt: Double = Double.NaN): List<IracingSample> {
+    private fun drive(laps: Int, yawNoise: Double = 0.0, pitAt: Double = Double.NaN): List<IracingSample> {
+        val random = Random(7)
         val speed = 40.0
         val dt = 1.0 / 60
         return (0 until (laps * length / speed / dt).toInt()).map { n ->
@@ -47,10 +49,10 @@ class DeadReckoningTest {
             val g = frame.toGeo(xy)
             val inPit = pitAt.isFinite() && t in pitAt..pitAt + 20
             IracingSample(
-                sessionTime = t, lat = g.lat, lon = g.lon, alt = 0.0, speedMs = speed * speedError, throttle = 1.0,
+                sessionTime = t, lat = g.lat, lon = g.lon, alt = 0.0, speedMs = speed, throttle = 1.0,
                 brake = 0.0, steeringRad = 0.0, rpm = 9000.0, gear = 5.0, lap = 1.0 + (dist / length).toInt(),
                 lapDist = dist % length, longAccel = 0.0, latAccel = 0.0, onTrack = !inPit, onPitRoad = inPit,
-                yaw = heading, velocityX = speed, velocityY = 0.0,
+                yaw = heading + (random.nextDouble() * 2 - 1) * yawNoise, velocityX = speed, velocityY = 0.0,
             )
         }
     }
@@ -73,8 +75,8 @@ class DeadReckoningTest {
     }
 
     @Test
-    fun `a speed off by a few percent stays close to the track`() {
-        val result = PositionCheck.run(drive(4, speedError = 1.03).asSequence(), anchor)
+    fun `noise in the yaw stays close to the track`() {
+        val result = PositionCheck.run(drive(4, yawNoise = Math.toRadians(1.0)).asSequence(), anchor)
             .single { it.heading == DeadReckoning.Heading.YawLeft }
         assertTrue(result.rmsMeters < 10.0, "$result")
     }
