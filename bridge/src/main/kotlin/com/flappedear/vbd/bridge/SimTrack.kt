@@ -1,0 +1,77 @@
+package com.flappedear.vbd.bridge
+
+import com.flappedear.betterdriver.timing.geo.GeoPoint
+import com.flappedear.betterdriver.timing.geo.LocalFrame
+import com.flappedear.betterdriver.timing.geo.Xy
+import com.flappedear.betterdriver.timing.track.Track
+import com.flappedear.betterdriver.timing.track.TrackLine
+import com.flappedear.vbd.iracing.SessionFacts
+
+/**
+ * BetterDriver tracks for iRacing tracks (FBBD-493). A real track's start/finish line is set by the
+ * driver; iRacing knows its own, and says when the car crosses it: the lap distance starts again from
+ * zero. The line is placed there, across the car's direction of travel, so BetterDriver times the same
+ * laps iRacing does and the coach has a lap to compare.
+ */
+object SimTracks {
+    /** Half the start/finish line's width: wider than any iRacing track, narrower than BetterDriver allows. */
+    const val HalfLineMeters = 15.0
+
+    /** How far after the line the lap distance may be at the first sample of a new lap. */
+    private const val MaxPastLineMeters = 100.0
+
+    /** How much shorter the lap distance must get to count as a new lap, not noise. */
+    private const val MinDropMeters = 200.0
+
+    /** The id of [facts]' track: one per iRacing track id, which iRacing gives each layout of a place. */
+    fun id(facts: SessionFacts): String {
+        facts.trackId?.let { return "ir-$it" }
+        val name = (facts.trackName ?: facts.trackDisplayName ?: "track")
+            .lowercase().map { if (it.isLetterOrDigit() && it.code < MaxAscii) it else '-' }.joinToString("")
+        return "ir-" + name.take(Track.MaxIdChars - IdPrefixChars).trim('-').ifEmpty { "track" }
+    }
+
+    /** The name the driver sees: the track and its layout, as iRacing names them. */
+    fun name(facts: SessionFacts): String = listOfNotNull(
+        facts.trackDisplayName ?: facts.trackName,
+        facts.trackConfigName?.takeIf { it.isNotBlank() },
+    ).joinToString(" - ").ifEmpty { "iRacing track" }.take(Track.MaxNameChars)
+
+    /**
+     * The start/finish line, if the car crossed it between [before] and [after], two consecutive samples
+     * on track and off pit road: the lap distance dropped from near the lap's length to near zero. It lies
+     * [after]'s lap distance back along the way the car went, so the car crossed it left to right as
+     * BetterDriver's [TrackLine] wants.
+     */
+    fun crossing(before: IracingSample, after: IracingSample): TrackLine? {
+        val usable = listOf(before, after).all { it.onTrack && !it.onPitRoad && it.hasPosition && it.lapDist.isFinite() }
+        if (!usable) return null
+        if (after.lapDist > MaxPastLineMeters || before.lapDist - after.lapDist < MinDropMeters) return null
+        val frame = LocalFrame(GeoPoint(after.lat, after.lon))
+        val from = frame.toXy(before.lat, before.lon)
+        val way = Xy(0.0, 0.0) - from
+        val step = way.length()
+        if (step == 0.0) return null
+        val dir = way * (1.0 / step)
+        val at = dir * -after.lapDist.coerceIn(0.0, step)
+        // Left of the direction of travel, in east/north metres.
+        val left = Xy(-dir.y, dir.x) * HalfLineMeters
+        return TrackLine(frame.toGeo(at + left), frame.toGeo(at - left))
+    }
+
+    /**
+     * A track for [facts] with [line] as its start/finish. It is found by its id, never by place, so its
+     * radius is BetterDriver's largest: every corner of a long track, such as the Nordschleife, is in it.
+     */
+    fun track(facts: SessionFacts, line: TrackLine): Track = Track(
+        id = id(facts),
+        name = name(facts),
+        center = GeoPoint((line.left.lat + line.right.lat) / 2, (line.left.lon + line.right.lon) / 2),
+        layout = facts.trackConfigName.orEmpty().take(Track.MaxNameChars),
+        radiusMeters = Track.MaxRadiusMeters,
+        startFinish = line,
+    )
+
+    private const val MaxAscii = 128
+    private const val IdPrefixChars = 3
+}

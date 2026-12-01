@@ -3,7 +3,7 @@ plugins {
 }
 
 dependencies {
-    implementation(project(":bridge"))
+    implementation(project(":coach"))
 }
 
 application {

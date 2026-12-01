@@ -1,0 +1,105 @@
+package com.flappedear.vbd.coach
+
+import com.flappedear.betterdriver.coach.CoachLanguage
+import com.flappedear.betterdriver.coach.CoachSettings
+import com.flappedear.betterdriver.coach.CoachVoiceOut
+import com.flappedear.betterdriver.coach.CueSound
+import com.flappedear.betterdriver.coach.CueSoundStart
+import com.flappedear.betterdriver.coach.Verbosity
+import com.flappedear.betterdriver.coach.savedTrackId
+import com.flappedear.betterdriver.timing.geo.GeoPoint
+import com.flappedear.betterdriver.timing.geo.distanceMeters
+import com.flappedear.vbd.bridge.IracingSample
+import com.flappedear.vbd.bridge.SimTracks
+import com.flappedear.vbd.iracing.SessionFacts
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.util.Collections
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SimSessionTest {
+    @TempDir
+    lateinit var dir: File
+
+    /** Says nothing, keeps what it was asked to say. */
+    private class Heard : CoachVoiceOut {
+        val said: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        override val speaking = false
+
+        override fun say(text: String, sound: CueSound): Boolean {
+            said += text
+            sound.started(CueSoundStart(0, "clip", "headset", "test"))
+            sound.ended(0, "done")
+            return true
+        }
+    }
+
+    private fun drive(store: SimStore, laps: Int, day: Int, voice: CoachVoiceOut? = null, verbosity: Verbosity = Verbosity.Full) =
+        IbtReplay.replay(OvalLaps.ibt(laps, startDate = 1_764_582_000L + day * 86_400L), speed = 0.0) { facts, utc ->
+            Drive(
+                store, facts, utc, CoachSettings(verbosity = verbosity, language = CoachLanguage.English), voice,
+                "clip", "test", realTime = false,
+            )
+        }
+
+    private fun sample(t: Double, x: Double, y: Double, lapDist: Double) = IracingSample(
+        sessionTime = t, lat = 50.0 + y / 111_320.0, lon = 19.0 + x / (111_320.0 * Math.cos(Math.toRadians(50.0))),
+        alt = 0.0, speedMs = 40.0, throttle = 1.0, brake = 0.0, steeringRad = 0.0, rpm = 7000.0, gear = 4.0,
+        lap = 1.0, lapDist = lapDist, longAccel = 0.0, latAccel = 0.0, onTrack = true, onPitRoad = false,
+    )
+
+    @Test
+    fun `the start line is where the lap distance starts again, across the way the car goes`() {
+        // Eastwards, 2 m past the line at the second sample.
+        val line = assertNotNull(SimTracks.crossing(sample(1.0, -1.0, 0.0, 3997.0), sample(1.1, 2.0, 0.0, 2.0)))
+        val middle = GeoPoint((line.left.lat + line.right.lat) / 2, (line.left.lon + line.right.lon) / 2)
+        assertTrue(distanceMeters(middle, GeoPoint(50.0, 19.0)) < 0.01, "the line is at x = 0")
+        assertEquals(2 * SimTracks.HalfLineMeters, line.widthMeters, 0.01)
+        // Going east, left is north.
+        assertTrue(line.left.lat > line.right.lat)
+        assertEquals(line.left.lon, line.right.lon, 1e-9)
+    }
+
+    @Test
+    fun `no line without a new lap, or in the pits`() {
+        assertNull(SimTracks.crossing(sample(1.0, 0.0, 0.0, 500.0), sample(1.1, 3.0, 0.0, 503.0)))
+        assertNull(SimTracks.crossing(sample(1.0, 0.0, 0.0, 3997.0), sample(1.1, 3.0, 0.0, 2.0).copy(onPitRoad = true)))
+    }
+
+    @Test
+    fun `iRacing track ids name the track, its layout the name`() {
+        val facts = SessionFacts.of(OvalLaps.yaml(17))
+        assertEquals("ir-17", SimTracks.id(facts))
+        assertEquals("Test Oval - Full", SimTracks.name(facts))
+    }
+
+    @Test
+    fun `a drive makes the track at the first lap and is kept as a timed session there`() {
+        val store = SimStore(dir)
+        val d = drive(store, laps = 4, day = 0)
+        val track = assertNotNull(d.track)
+        assertEquals("ir-4242", track.id)
+        val made = assertNotNull(d.finish())
+        assertEquals("ir-4242", store.sessions.read(made.id).savedTrackId())
+        assertEquals(listOf(track.id), store.tracks.all().map { it.id })
+        val reference = assertNotNull(store.library.reference(track), "the first session is the reference")
+        assertEquals(2, reference.corners.size, "two hairpins: ${reference.corners}")
+    }
+
+    @Test
+    fun `the next drive at the track is coached`() {
+        val store = SimStore(dir)
+        assertNotNull(drive(store, laps = 4, day = 0).finish())
+        val voice = Heard()
+        val d = drive(store, laps = 4, day = 1, voice = voice)
+        assertNotNull(d.finish())
+        assertEquals(2, store.sessions.list().size)
+        assertTrue(voice.said.isNotEmpty(), "the coach said something")
+        val log = File(store.coachLogDir, "${d.id}.log")
+        assertTrue(log.isFile && log.readText().isNotBlank(), "the coach's events are logged")
+    }
+}

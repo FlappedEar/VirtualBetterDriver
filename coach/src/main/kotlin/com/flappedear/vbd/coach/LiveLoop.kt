@@ -1,0 +1,100 @@
+package com.flappedear.vbd.coach
+
+import com.flappedear.betterdriver.transfer.foreign.ImportedSession
+import com.flappedear.vbd.bridge.IracingSampleReader
+import com.flappedear.vbd.iracing.LiveTelemetry
+import com.flappedear.vbd.iracing.SessionFacts
+import com.flappedear.vbd.iracing.Variables
+
+/**
+ * Follows iRacing while it runs (FBBD-493): each iRacing session (practice, qualifying, race, or the
+ * same one joined again) is one [Drive], made by [begin] at its first sample and ended, with [ended],
+ * when iRacing moves to another session, its clock goes back (a reset), it stops sending, or it closes.
+ * Waits for iRacing to start, and for it again after it closes, until [stop].
+ */
+class LiveLoop(
+    private val begin: (facts: SessionFacts, utcMicros: (sessionTime: Double) -> Long) -> Drive,
+    private val ended: (Drive, Result<ImportedSession?>) -> Unit,
+    private val status: (String) -> Unit = {},
+) {
+    private var drive: Drive? = null
+
+    fun run(stop: () -> Boolean) {
+        var waiting = false
+        while (!stop()) {
+            val live = LiveTelemetry.open()
+            if (live == null) {
+                if (!waiting) status("waiting for iRacing")
+                waiting = true
+                Thread.sleep(RetryMillis)
+                continue
+            }
+            waiting = false
+            status("iRacing found")
+            live.use { follow(it, stop) }
+        }
+    }
+
+    private fun follow(live: LiveTelemetry, stop: () -> Boolean) {
+        var variables: Variables? = null
+        var reader: IracingSampleReader? = null
+        var lastTick = -1
+        var sessionNum = Double.NaN
+        var lastTime = Double.NaN
+        var quietSince = System.nanoTime()
+        try {
+            while (!stop()) {
+                val fresh = live.waitForData(WaitMillis)
+                val header = live.header()
+                if (!header.connected) {
+                    end()
+                    // The sim closed: the memory may go with it, so open it again.
+                    if (!fresh) return
+                    continue
+                }
+                val (tick, row) = live.latest() ?: continue
+                if (tick == lastTick) {
+                    if (System.nanoTime() - quietSince > QuietNanos) end()
+                    continue
+                }
+                lastTick = tick
+                quietSince = System.nanoTime()
+                val vars = live.variables(header)
+                if (vars !== variables) {
+                    variables = vars
+                    reader = IracingSampleReader(vars)
+                }
+                val r = reader ?: continue
+                val s = r.read(row)
+                val num = row.doubleOrNaN(vars["SessionNum"])
+                val current = drive
+                if (current != null && (num != sessionNum && !(num.isNaN() && sessionNum.isNaN()) || s.sessionTime < lastTime)) end()
+                if (drive == null) {
+                    if (!r.hasPositions) status("this iRacing has no Lat and Lon: no session can be recorded")
+                    val facts = SessionFacts.of(live.sessionInfo(header).second)
+                    val utc0 = System.currentTimeMillis() * MicrosPerMilli - (s.sessionTime * MicrosPerSecond).toLong()
+                    drive = begin(facts) { t -> utc0 + (t * MicrosPerSecond).toLong() }
+                    sessionNum = num
+                }
+                lastTime = s.sessionTime
+                drive?.sample(s)
+            }
+        } finally {
+            end()
+        }
+    }
+
+    private fun end() {
+        val d = drive ?: return
+        drive = null
+        ended(d, runCatching { d.finish() })
+    }
+
+    private companion object {
+        const val RetryMillis = 2_000L
+        const val WaitMillis = 200
+        const val QuietNanos = 10_000_000_000L
+        const val MicrosPerMilli = 1_000L
+        const val MicrosPerSecond = 1_000_000.0
+    }
+}

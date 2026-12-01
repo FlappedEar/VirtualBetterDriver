@@ -51,35 +51,12 @@ class IbtImport(private val rateHz: Double = DefaultRateHz) {
             inGap = false
             nextTime = s.sessionTime + stepSeconds
             val utc = startUtcMicros + ((s.sessionTime - ibt.disk.sessionStartTime) * MicrosPerSecond).roundToLong()
-            sink.point(point(s, utc, previous, segment))
+            sink.point(pointOf(s, utc, previous, segment))
             previous = s
             points++
         }
         return Result(ibt.rowCount, points, if (points == 0) 0 else segment + 1)
     }
-
-    private fun point(s: IracingSample, utcMicros: Long, previous: IracingSample?, segment: Int) = ImportPoint(
-        utcMicros = utcMicros,
-        lat = s.lat,
-        lon = s.lon,
-        speedKmh = s.speedMs * KmhPerMs,
-        // From the positions, not YawNorth, whose sign convention is not confirmed yet.
-        headingDeg = previous?.let { bearingDeg(it.lat, it.lon, s.lat, s.lon) } ?: Double.NaN,
-        altM = s.alt,
-        accelForwardG = s.longAccel / StandardGravity,
-        accelLateralG = s.latAccel / StandardGravity,
-        extras = doubleArrayOf(
-            s.throttle * Percent,
-            s.brake * Percent,
-            Math.toDegrees(s.steeringRad),
-            s.rpm,
-            s.gear,
-            s.lapDist,
-            s.lap,
-            if (s.onPitRoad) 1.0 else 0.0,
-        ),
-        segment = segment,
-    )
 
     /** The data has no Lat/Lon, so no positions to make a session from. */
     class NoPositionsException : Exception("this telemetry has no Lat and Lon")
@@ -105,6 +82,34 @@ class IbtImport(private val rateHz: Double = DefaultRateHz) {
             ExtraColumn("lap_dist", "m"),
             ExtraColumn("lap", ""),
             ExtraColumn("on_pit_road", ""),
+        )
+
+        /**
+         * One sample as an import point at [utcMicros], with [Columns] as its extras; its heading from
+         * [previous], the sample before it in the same [segment], if any. Shared by the .ibt import
+         * and the live recording (FBBD-493), so both store the same channels.
+         */
+        fun pointOf(s: IracingSample, utcMicros: Long, previous: IracingSample?, segment: Int) = ImportPoint(
+            utcMicros = utcMicros,
+            lat = s.lat,
+            lon = s.lon,
+            speedKmh = s.speedMs * KmhPerMs,
+            // From the positions, not YawNorth, whose sign convention is not confirmed yet.
+            headingDeg = previous?.let { bearingDeg(it.lat, it.lon, s.lat, s.lon) } ?: Double.NaN,
+            altM = s.alt,
+            accelForwardG = s.longAccel / StandardGravity,
+            accelLateralG = s.latAccel / StandardGravity,
+            extras = doubleArrayOf(
+                s.throttle * Percent,
+                s.brake * Percent,
+                Math.toDegrees(s.steeringRad),
+                s.rpm,
+                s.gear,
+                s.lapDist,
+                s.lap,
+                if (s.onPitRoad) 1.0 else 0.0,
+            ),
+            segment = segment,
         )
 
         /** Initial bearing from one point to the next, degrees clockwise from north. */

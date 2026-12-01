@@ -18,6 +18,7 @@ object VboFile {
 
     private const val MillisPerMicro = 1e-3
     private const val Decimals = 3
+    private const val MillisPerSecond = 1_000L
 
     fun write(ibt: IbtFile, out: Appendable, import: IbtImport = IbtImport()): IbtImport.Result {
         val points = mutableListOf<ImportPoint>()
@@ -34,6 +35,28 @@ object VboFile {
             override fun skipped() = Unit
         })
         val facts = SessionFacts.of(ibt.sessionInfo)
+        write(points, extras, comments(facts), ibt.disk.sessionStartDate * MillisPerSecond, out)
+        return result
+    }
+
+    /** The VBO comment lines of a session at [facts]: "iRacing", the track and the car. */
+    fun comments(facts: SessionFacts): List<String> = listOfNotNull(
+        "iRacing",
+        listOfNotNull(facts.trackDisplayName, facts.trackConfigName).joinToString(" - ").ifEmpty { null },
+        facts.carName,
+    )
+
+    /**
+     * [points], whose extras are [extras], as a VBO file with [comments]; dated by the first point, or
+     * [fallbackCreatedMillis] when there is none. The live recording (FBBD-493) writes its session so.
+     */
+    fun write(
+        points: List<ImportPoint>,
+        extras: List<ExtraColumn>,
+        comments: List<String>,
+        fallbackCreatedMillis: Long,
+        out: Appendable,
+    ) {
         // Only the channels the file has: a column of NaN would not read back.
         val kept = extras.indices.filter { i -> points.any { it.extras[i].isFinite() } }
         val columns = listOf(
@@ -58,16 +81,11 @@ object VboFile {
         VboWriter(out).write(
             VboDocument(
                 createdUtcMillis = points.firstOrNull()?.let { (it.utcMicros * MillisPerMicro).toLong() }
-                    ?: ibt.disk.sessionStartDate * 1000,
+                    ?: fallbackCreatedMillis,
                 columns = columns,
-                comments = listOfNotNull(
-                    "iRacing",
-                    listOfNotNull(facts.trackDisplayName, facts.trackConfigName).joinToString(" - ").ifEmpty { null },
-                    facts.carName,
-                ),
+                comments = comments,
                 rows = rows,
             ),
         )
-        return result
     }
 }

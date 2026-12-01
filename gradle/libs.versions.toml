@@ -2,15 +2,19 @@
 kotlin = "2.2.20"
 junit5 = "5.13.4"
 jna = "5.16.0"
+flatlaf = "3.5.4"
 
 [libraries]
 junit5-bom = { module = "org.junit:junit-bom", version.ref = "junit5" }
 junit5-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit5-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+flatlaf = { module = "com.formdev:flatlaf", version.ref = "flatlaf" }
 jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 # BetterDriver's core, resolved from the included build (betterdriver/).
 betterdriver-recorder = { module = "BetterDriver:recorder" }
 betterdriver-transfer = { module = "BetterDriver:transfer" }
+betterdriver-timing = { module = "BetterDriver:timing" }
+betterdriver-coach = { module = "BetterDriver:coach" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
