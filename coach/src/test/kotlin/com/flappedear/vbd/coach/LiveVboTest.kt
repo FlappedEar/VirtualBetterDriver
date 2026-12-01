@@ -27,7 +27,7 @@ class LiveVboTest {
     @Test
     fun `a live drive is kept as a VBO file, and replays to the same laps`() {
         val first = SimStore(File(dir, "a"))
-        val d = drive(first, { begin -> IbtReplay.replay(OvalLaps.ibt(4, startDate = 1_764_582_000L), 0.0, first.paths, begin) }, live = true)
+        val d = drive(first, { begin -> IbtReplay.replay(OvalLaps.ibt(5, startDate = 1_764_582_000L, yaw = true), 0.0, first.paths, begin) }, live = true)
         val file = assertNotNull(d.liveFile)
         val made = assertNotNull(d.finish())
         assertTrue(LiveVbo.isLive(file))
@@ -35,13 +35,14 @@ class LiveVboTest {
         val read = LiveVbo.read(file)
         assertEquals(4242, read.facts.trackId)
         assertEquals("Test Oval", read.facts.trackDisplayName)
-        assertEquals(OvalLaps.ibt(4, startDate = 1_764_582_000L).rowCount, read.samples.count(), "every sample, at full rate")
+        assertEquals(OvalLaps.ibt(5, startDate = 1_764_582_000L, yaw = true).rowCount, read.samples.count(), "every sample, at full rate")
 
         val second = SimStore(File(dir, "b"))
         val again = drive(second, { begin -> IbtReplay.replay(file, 0.0, second.paths, begin) }, live = false)
         val replayed = assertNotNull(again.finish())
         val before = SessionReports.of(first, made.id).report
         val after = SessionReports.of(second, replayed.id).report
+        assertTrue(before.laps.isNotEmpty(), "the live drive has timed laps")
         assertEquals(before.laps.size, after.laps.size)
         assertEquals(before.bestLapSeconds!!, after.bestLapSeconds!!, 0.02)
     }

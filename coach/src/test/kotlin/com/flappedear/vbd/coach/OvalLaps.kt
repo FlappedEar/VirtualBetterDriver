@@ -4,6 +4,7 @@ import com.flappedear.vbd.iracing.IbtBuilder
 import com.flappedear.vbd.iracing.IbtFile
 import com.flappedear.vbd.iracing.VarType
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
@@ -85,8 +86,18 @@ DriverInfo:
         return min(min(up, down), TopMs)
     }
 
-    /** [laps] laps and a little more, as an .ibt file starting at [startDate] (Unix seconds). */
-    fun ibt(laps: Int, startDate: Long, cornerMs: Double = 20.0, garageSeconds: Double = 2.0, trackId: Int = 4242): IbtFile {
+    /**
+     * [laps] laps and a little more, as an .ibt file starting at [startDate] (Unix seconds). With [yaw], also
+     * iRacing's live channels positions are worked out from (Yaw, VelocityX/Y), so replays work them out.
+     */
+    fun ibt(
+        laps: Int,
+        startDate: Long,
+        cornerMs: Double = 20.0,
+        garageSeconds: Double = 2.0,
+        trackId: Int = 4242,
+        yaw: Boolean = false,
+    ): IbtFile {
         val b = IbtBuilder(yaml(trackId))
             .variable("SessionTime", VarType.Double, "s")
             .variable("Lat", VarType.Double, "deg")
@@ -101,6 +112,11 @@ DriverInfo:
             .variable("LapDist", VarType.Float, "m")
             .variable("IsOnTrack", VarType.Bool)
             .variable("OnPitRoad", VarType.Bool)
+        if (yaw) {
+            b.variable("Yaw", VarType.Float, "rad")
+            b.variable("VelocityX", VarType.Float, "m/s")
+            b.variable("VelocityY", VarType.Float, "m/s")
+        }
         b.startDate = startDate
         val dt = 1.0 / 60
         var t = 0.0
@@ -112,7 +128,10 @@ DriverInfo:
             val target = speed(s, cornerMs)
             val braking = target < v - 0.01
             val (x, y) = xy(s)
+            val (ax, ay) = xy(s + 0.5)
+            val heading = atan2(ay - y, ax - x)
             b.row(
+                (if (yaw) mapOf("Yaw" to heading, "VelocityX" to (if (garage) 0.0 else v), "VelocityY" to 0.0) else emptyMap()) +
                 mapOf(
                     "SessionTime" to b.startTime + t,
                     "Lat" to Lat0 + y / MetersPerDegLat,
