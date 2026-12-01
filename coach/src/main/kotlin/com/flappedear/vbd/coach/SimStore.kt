@@ -45,8 +45,9 @@ class SimStore(val dir: File) {
         override fun reference(track: Track, exclude: String, plan: PlannedTargets?) =
             library.reference(track, exclude, drivenOnly = plan?.beyondBest == false)
 
-        override fun drivenSameDay(reference: CoachReference, nowUtcMillis: Long) =
-            library.drivenSameDay(reference, nowUtcMillis)
+        // A sim track is the same every day (FBBD-499): no new grip or weather to learn, so a track and car
+        // the coach knows already need only BetterDriver's warm-up lap, not the learning laps of a new day.
+        override fun drivenSameDay(reference: CoachReference, nowUtcMillis: Long) = true
 
         override fun firstDay(reference: CoachReference, nowUtcMillis: Long) =
             library.firstDay(reference, nowUtcMillis)
