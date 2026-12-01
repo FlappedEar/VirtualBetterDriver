@@ -141,7 +141,11 @@ private fun checkPositions(path: Path): Int {
         val anchor = GeoPoint(first.lat, first.lon)
         println("${path.fileName}: ${ibt.rowCount} rows, ${ibt.disk.sessionLapCount} laps")
         for (r in PositionCheck.run(ibt.rows().map(reader::read), anchor)) {
-            println("  %-22s %7d points   error rms %8.1f m   max %8.1f m".format(r.heading, r.points, r.rmsMeters, r.maxMeters))
+            println(
+                "  %-22s %7d points   error median %7.1f m  95%% %7.1f m  rms %7.1f m  max %7.1f m at %.1f s".format(
+                    r.heading, r.points, r.medianMeters, r.p95Meters, r.rmsMeters, r.maxMeters, r.worstAtSeconds,
+                ),
+            )
         }
     }
     return 0

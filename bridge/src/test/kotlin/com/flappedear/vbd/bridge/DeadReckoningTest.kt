@@ -38,13 +38,19 @@ class DeadReckoningTest {
     }
 
     /** [laps] laps at 40 m/s and 60 Hz; yaw anticlockwise from east, as [DeadReckoning.Heading.YawLeft] reads it. */
-    private fun drive(laps: Int, yawNoise: Double = 0.0, pitAt: Double = Double.NaN): List<IracingSample> {
+    private fun drive(
+        laps: Int,
+        yawNoise: Double = 0.0,
+        pitAt: Double = Double.NaN,
+        jumpAt: Double = Double.NaN,
+    ): List<IracingSample> {
         val random = Random(7)
         val speed = 40.0
         val dt = 1.0 / 60
         return (0 until (laps * length / speed / dt).toInt()).map { n ->
             val t = n * dt
-            val dist = 300 + speed * t
+            // A reset puts the car 500 m further on, without driving there.
+            val dist = 300 + speed * t + if (jumpAt.isFinite() && t > jumpAt) 500.0 else 0.0
             val (xy, heading) = pointAt(dist)
             val g = frame.toGeo(xy)
             val inPit = pitAt.isFinite() && t in pitAt..pitAt + 20
@@ -95,5 +101,13 @@ class DeadReckoningTest {
         val last = frame.toXy(after.lat, after.lon)
         assertTrue(before.minOf { (it - last).length() } < 5.0)
         assertFalse(after.lat.isNaN())
+    }
+
+    @Test
+    fun `a reset that moves the car puts it back on the lap at once`() {
+        val jumpAt = 3.5 * length / 40
+        val results = PositionCheck.run(drive(5, jumpAt = jumpAt).asSequence(), anchor)
+            .single { it.heading == DeadReckoning.Heading.YawLeft }
+        assertTrue(results.maxMeters < 5.0, "$results")
     }
 }

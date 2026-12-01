@@ -15,7 +15,17 @@ import kotlin.math.sqrt
  * iRacing's yaw leaves a few metres; a wrong one draws the track mirrored and leaves hundreds.
  */
 object PositionCheck {
-    data class Result(val heading: DeadReckoning.Heading, val points: Int, val rmsMeters: Double, val maxMeters: Double)
+    data class Result(
+        val heading: DeadReckoning.Heading,
+        val points: Int,
+        val rmsMeters: Double,
+        val maxMeters: Double,
+        /** Half the points are closer than this, and 95 in 100 closer than [p95Meters]. */
+        val medianMeters: Double = Double.NaN,
+        val p95Meters: Double = Double.NaN,
+        /** The session time of the worst point, to find what happened there. */
+        val worstAtSeconds: Double = Double.NaN,
+    )
 
     fun run(samples: Sequence<IracingSample>, anchor: GeoPoint): List<Result> {
         val list = samples.toList()
@@ -27,16 +37,24 @@ object PositionCheck {
         val dr = DeadReckoning(anchor, heading)
         val real = ArrayList<Xy>()
         val worked = ArrayList<Xy>()
+        val times = ArrayList<Double>()
         for (s in samples) {
             val placed = dr.place(s)
             if (s.hasPosition && placed.hasPosition) {
                 real += frame.toXy(s.lat, s.lon)
                 worked += frame.toXy(placed.lat, placed.lon)
+                times += s.sessionTime
             }
         }
         if (real.isEmpty()) return Result(heading, 0, Double.NaN, Double.NaN)
         val errors = fitErrors(real, worked)
-        return Result(heading, real.size, sqrt(errors.sumOf { it * it } / errors.size), errors.max())
+        val sorted = errors.sorted()
+        return Result(
+            heading, real.size, sqrt(errors.sumOf { it * it } / errors.size), sorted.last(),
+            medianMeters = sorted[sorted.size / 2],
+            p95Meters = sorted[(sorted.size * 95 / 100).coerceAtMost(sorted.size - 1)],
+            worstAtSeconds = times[errors.indexOf(sorted.last())],
+        )
     }
 
     /** The distances left between [a] and [b] after [b] is turned and moved to fit [a] best. */

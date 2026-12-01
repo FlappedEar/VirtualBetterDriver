@@ -56,7 +56,8 @@ class DeadReckoning(anchor: GeoPoint, private val heading: Heading = Heading.Def
         }
 
         companion object {
-            // To be confirmed against an .ibt file with `vbd check-positions` (FBBD-496).
+            // Confirmed with `vbd check-positions` on an .ibt from Silverstone (FBBD-497): the mirror image
+            // is off by hundreds of metres everywhere; velocity Y's sign hardly matters.
             val Default = YawLeft
         }
     }
@@ -93,6 +94,11 @@ class DeadReckoning(anchor: GeoPoint, private val heading: Heading = Heading.Def
         val step = (p.speedMs + s.speedMs) / 2 * dt
         at += Xy(cos(theta), sin(theta)) * step
         val crossed = p.lapDist.isFinite() && p.lapDist - s.lapDist > MinDropMeters && s.lapDist < MaxPastLineMeters
+        // The lap distance moved far more than the car drove: a reset or a tow, not driving (FBBD-497).
+        if (!crossed && p.lapDist.isFinite() && abs(s.lapDist - p.lapDist - step) > MaxJumpMeters) {
+            breakOff()
+            if (refDists == null) return s.withoutPosition()
+        }
 
         val ref = refDists
         if (ref == null) {
@@ -171,6 +177,7 @@ class DeadReckoning(anchor: GeoPoint, private val heading: Heading = Heading.Def
         const val MaxGapSeconds = 0.5
         const val MinDropMeters = 200.0
         const val MaxPastLineMeters = 100.0
+        const val MaxJumpMeters = 30.0
 
         /** How quickly the position is drawn to the reference: about this many seconds to close a gap. */
         const val PullSeconds = 4.0
