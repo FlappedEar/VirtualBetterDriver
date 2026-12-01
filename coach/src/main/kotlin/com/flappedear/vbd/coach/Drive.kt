@@ -61,6 +61,11 @@ class Drive(
     /** Samples kept so far. */
     val size: Int get() = session?.size ?: 0
 
+    /** The start/finish line is known exactly, from the track's path ([SimSession.knownLine], FBBD-501). */
+    fun knownLine(line: com.flappedear.betterdriver.timing.track.TrackLine) {
+        session?.knownLine(line)
+    }
+
     fun sample(s: IracingSample) {
         session?.sample(s)
         lastNanos = System.nanoTime()

@@ -5,6 +5,7 @@ import com.flappedear.betterdriver.timing.geo.LocalFrame
 import com.flappedear.betterdriver.timing.geo.Xy
 import org.junit.jupiter.api.Test
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -12,6 +13,7 @@ import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DeadReckoningTest {
@@ -135,5 +137,23 @@ class DeadReckoningTest {
             val gap = (frame.toXy(firstPlaced[i].lat, firstPlaced[i].lon) - frame.toXy(secondPlaced[i].lat, secondPlaced[i].lon)).length()
             assertTrue(gap < 3.0, "gap $gap m at ${secondPlaced[i].sessionTime} s")
         }
+    }
+
+    @Test
+    fun `the line is at the anchor, across the way the path goes there`() {
+        val dr = DeadReckoning(anchor)
+        assertNull(dr.line, "no line before the path")
+        drive(2).forEach { dr.place(it) }
+        val line = assertNotNull(dr.line)
+        val left = frame.toXy(line.left)
+        val right = frame.toXy(line.right)
+        assertTrue(((left + right) * 0.5).length() < 1.0, "the line's middle is at the anchor: ${(left + right) * 0.5}")
+        assertEquals(2 * SimTracks.HalfLineMeters, (left - right).length(), 0.5)
+        // Driven left to right: the path's way at the line, turned a quarter to the left, points to the left end.
+        val (_, heading) = pointAt(0.0)
+        val way = Xy(cos(heading), sin(heading))
+        val across = (left - right) * (1.0 / (left - right).length())
+        assertTrue(abs(way.x * across.x + way.y * across.y) < 0.05, "across the way: $across vs $way")
+        assertTrue(way.x * across.y - way.y * across.x > 0.95, "left is to the left: $across vs $way")
     }
 }

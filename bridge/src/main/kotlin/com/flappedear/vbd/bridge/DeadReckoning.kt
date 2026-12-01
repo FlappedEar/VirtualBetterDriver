@@ -3,6 +3,7 @@ package com.flappedear.vbd.bridge
 import com.flappedear.betterdriver.timing.geo.GeoPoint
 import com.flappedear.betterdriver.timing.geo.LocalFrame
 import com.flappedear.betterdriver.timing.geo.Xy
+import com.flappedear.betterdriver.timing.track.TrackLine
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -85,6 +86,24 @@ class DeadReckoning(
 
     /** True once a reference lap is known and positions are given. */
     val ready: Boolean get() = refDists != null
+
+    /**
+     * iRacing's start/finish line on the reference path, once [ready] (FBBD-501): where its lap distance
+     * is zero, across the way the path goes there. The same for every car at the track, unlike a line
+     * placed where a car first crossed it, which out of the pits could lie on the pit lane, beside the
+     * track, so that no lap was ever timed.
+     */
+    val line: TrackLine?
+        get() {
+            if (refDists == null) return null
+            val at = reference(0.0)
+            val way = reference(LineDirectionMeters) - at
+            val step = way.length()
+            if (step == 0.0) return null
+            val dir = way * (1.0 / step)
+            val left = Xy(-dir.y, dir.x) * SimTracks.HalfLineMeters
+            return TrackLine(frame.toGeo(at + left), frame.toGeo(at - left))
+        }
 
     /** [s] with its worked-out position in lat/lon, or none (NaN) while there is none to give. */
     fun place(s: IracingSample): IracingSample {
@@ -190,6 +209,9 @@ class DeadReckoning(
         const val MinDropMeters = 200.0
         const val MaxPastLineMeters = 100.0
         const val MaxJumpMeters = 30.0
+
+        /** How far along the path its direction at the line is taken from. */
+        const val LineDirectionMeters = 10.0
 
         /** How quickly the position is drawn to the reference: about this many seconds to close a gap. */
         const val PullSeconds = 4.0

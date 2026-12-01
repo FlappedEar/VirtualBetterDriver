@@ -26,6 +26,7 @@ class LiveLoop(
 ) {
     private var drive: Drive? = null
     private var positions: DeadReckoning? = null
+    private var lineGiven = false
 
     fun run(stop: () -> Boolean) {
         var waiting = false
@@ -95,10 +96,18 @@ class LiveLoop(
                     }
                     val utc0 = System.currentTimeMillis() * MicrosPerMilli - (s.sessionTime * MicrosPerSecond).toLong()
                     drive = begin(facts) { t -> utc0 + (t * MicrosPerSecond).toLong() }
+                    lineGiven = false
                     sessionNum = num
                 }
                 lastTime = s.sessionTime
-                drive?.sample(positions?.place(s) ?: s)
+                val placed = positions?.place(s) ?: s
+                // The line from the path as soon as there is one (FBBD-501).
+                val p = positions
+                if (!lineGiven && p != null && p.ready) {
+                    p.line?.let { drive?.knownLine(it) }
+                    lineGiven = true
+                }
+                drive?.sample(placed)
             }
         } finally {
             end()

@@ -34,6 +34,7 @@ object IbtReplay {
         }
         val wall0 = System.nanoTime()
         var first = Double.NaN
+        var lineGiven = false
         for (row in ibt.rows()) {
             val s = reader.read(row)
             if (speed > 0 && s.sessionTime.isFinite()) {
@@ -42,7 +43,13 @@ object IbtReplay {
                 val wait = due - System.nanoTime()
                 if (wait > 0) Thread.sleep(wait / NanosPerMilli, (wait % NanosPerMilli).toInt())
             }
-            drive.sample(positions?.place(s) ?: s)
+            val placed = positions?.place(s) ?: s
+            // The line from the path as soon as there is one (FBBD-501).
+            if (!lineGiven && positions?.ready == true) {
+                positions.line?.let(drive::knownLine)
+                lineGiven = true
+            }
+            drive.sample(placed)
         }
         return drive
     }
