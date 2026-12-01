@@ -27,7 +27,9 @@ private const val Usage = """Virtual BetterDriver tools
   vbd to-vbo <file.ibt> [out.vbo] [--rate <Hz>]
                                   Convert an .ibt file to a VBO file BetterDriver imports (default 20 Hz)
   vbd coach [options]             Coach live in iRacing and record each session (Windows); Enter stops
-  vbd replay <file.ibt> [options] Drive an .ibt file again with the coach and keep it as a session
+  vbd replay <file.ibt|.vbo> [options]
+                                  Drive an .ibt file, or a live drive from the data folder's live\ (.vbo),
+                                  again with the coach and keep it as a session
   vbd voices                      List Windows' voices and audio outputs (Windows)
   vbd check-positions <file.ibt>  How well positions from speed and heading follow the file's Lat/Lon
 

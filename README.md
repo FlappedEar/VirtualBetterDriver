@@ -27,3 +27,8 @@ JDK 17 (the toolchain) and 21. Clone with `git clone --recurse-submodules`.
 On the sim PC, the CI artifact `VirtualBetterDriver-windows` needs no Java: `VirtualBetterDriver.exe` is the app
 and `vbd.exe` next to it is the command line (run it from a terminal). `vbd live-vars` while iRacing is on track lists the live variables, and
 `vbd to-vbo <file.ibt>` makes a VBO that BetterDriver imports (Sessions, Import).
+
+On first launch the app opens in a compact driving view. Drag its title bar to position it.
+The pin keeps it above other windows, the speaker toggles coaching audio, and the arrows switch
+the same window between the compact view and the full session and coach controls. The lap clock
+gives way to a spoken cue for eight seconds. The delta compares the last two completed laps.

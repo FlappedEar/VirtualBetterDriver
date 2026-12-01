@@ -10,6 +10,7 @@ import com.flappedear.vbd.bridge.IracingSample
 import com.flappedear.vbd.coach.Drive
 import com.flappedear.vbd.coach.IbtReplay
 import com.flappedear.vbd.coach.LiveLoop
+import com.flappedear.vbd.coach.SessionExport
 import com.flappedear.vbd.coach.SimStore
 import com.flappedear.vbd.coach.voice.JavaSoundPlayer
 import com.flappedear.vbd.coach.voice.SapiRenderer
@@ -36,7 +37,7 @@ interface EngineListener {
     fun lap(number: Int, lapMicros: Long, bestMicros: Long)
 
     /** The lap running now, and the car's speed. */
-    fun running(lapMicros: Long?, speedKmh: Double, throttlePct: Double, brakePct: Double, gear: Int)
+    fun running(lapMicros: Long?, speedKmh: Double, throttlePct: Double, brakePct: Double, gear: Int?)
 
     /** The coach said [text]. */
     fun cue(text: String)
@@ -197,17 +198,37 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
             store, facts, utc, s.coach(clips), if (coached) Shown(v) else null,
             if (clips) SimVoice.ClipPath else SimVoice.LivePath, v?.let { JavaSoundPlayer(s.output).output } ?: "none",
             realTime = realTime, onStatus = listener::coachStatus, onSample = laps::sample,
+            // A live drive is written as it is driven (FBBD-508): a closed window or a crash keeps it.
+            liveDir = if (replay) null else store.liveDir,
         ).also { d -> v?.now = d::now }
     }
+
+    /**
+     * Every kept session is also written here as a VBO file at once (FBBD-508), ready for BetterDriver's
+     * import, with no export step: Documents\VirtualBetterDriver\VBO.
+     */
+    val vboDir = File(File(File(System.getProperty("user.home"), "Documents"), "VirtualBetterDriver"), "VBO")
+
+    private fun saveVbo(s: ImportedSession): File? = runCatching {
+        vboDir.mkdirs()
+        val out = File(vboDir, SessionExport.fileName(s.detection.placeName, s.id))
+        SessionExport.vbo(store, s.id, out)
+        log.line("vbo: ${out.path}")
+        out
+    }.onFailure { log.error("vbo of ${s.id}", it) }.getOrNull()
 
     private fun describe(made: Result<ImportedSession?>): String {
         made.fold(
             onSuccess = { log.line("drive end: ${it?.let { s -> "saved ${s.id}" } ?: "too short, not saved"}") },
             onFailure = { log.error("drive end: not saved", it) },
         )
+        val vbo = made.getOrNull()?.let(::saveVbo)
         return made.fold(
         onSuccess = { s ->
-            s?.let { "Zapisano sesję: ${it.detection.placeName ?: "bez toru"}" } ?: "Sesja za krótka, nie zapisano"
+            s?.let {
+                "Zapisano sesję: ${it.detection.placeName ?: "bez toru"}" + (if (vbo != null) " · plik VBO w Dokumentach" else "") +
+                    " · analiza w zakładce Analiza"
+            } ?: "Sesja za krótka, nie zapisano"
         },
         onFailure = { "Nie zapisano: ${it.message}" },
         )
@@ -251,12 +272,17 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
         log.line("replay ${if (coached) "coached" else "import"}: $file")
         worker("replay") {
             val text = runCatching {
-                IbtFile.open(file).use { ibt ->
-                    val d = IbtReplay.replay(ibt, if (coached) 1.0 else 0.0, store.paths) { facts, utc ->
-                        drive(facts, utc, realTime = coached, coached = coached, replay = true)
-                    }
-                    describe(runCatching { d.finish() })
+                val begin = { facts: SessionFacts, utc: (Double) -> Long ->
+                    drive(facts, utc, realTime = coached, coached = coached, replay = true)
                 }
+                val speed = if (coached) 1.0 else 0.0
+                // A live drive the app kept (FBBD-508) replays 1:1, as an .ibt file does.
+                val d = if (file.toString().endsWith(".vbo", ignoreCase = true)) {
+                    IbtReplay.replay(file.toFile(), speed, store.paths, begin)
+                } else {
+                    IbtFile.open(file).use { ibt -> IbtReplay.replay(ibt, speed, store.paths, begin) }
+                }
+                describe(runCatching { d.finish() })
             }.getOrElse {
                 log.error("replay failed", it)
                 "Nie udało się: ${it.message}"
@@ -274,9 +300,14 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
         private var lapStart = Double.NaN
         private var best = Long.MAX_VALUE
         private var lastShown = 0L
+        private var showedSample = false
 
         fun sample(s: IracingSample) {
             if (!s.onTrack || !s.sessionTime.isFinite()) {
+                if (showedSample) {
+                    listener.running(null, Double.NaN, Double.NaN, Double.NaN, null)
+                    showedSample = false
+                }
                 lap = Double.NaN
                 lapStart = Double.NaN
                 return
@@ -294,9 +325,10 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
             val now = System.nanoTime()
             if (now - lastShown > ShowEveryNanos) {
                 lastShown = now
+                showedSample = true
                 listener.running(
                     lapStart.takeIf { !it.isNaN() }?.let { ((s.sessionTime - it) * MicrosPerSecond).toLong() },
-                    s.speedMs * KmhPerMs, s.throttle * Percent, s.brake * Percent, s.gear.toInt(),
+                    s.speedMs * KmhPerMs, s.throttle * Percent, s.brake * Percent, s.gear.takeIf { it.isFinite() }?.toInt(),
                 )
             }
         }

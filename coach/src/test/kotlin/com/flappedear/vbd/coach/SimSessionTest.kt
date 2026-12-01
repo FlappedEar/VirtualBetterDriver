@@ -177,4 +177,13 @@ class SimSessionTest {
         session.knownLine(lineAt(0.0))
         assertNotNull(session.track?.startFinish)
     }
+
+    @Test
+    fun `the pit lane is a break in the session`() {
+        val session = SimSession(SimStore(dir), SessionFacts.of(OvalLaps.yaml(17)), { 0L })
+        session.sample(sample(1.0, 0.0, 0.0, 100.0))
+        session.sample(sample(1.1, 4.0, 0.0, 104.0).copy(onPitRoad = true))
+        session.sample(sample(1.2, 8.0, 0.0, 108.0).copy(onPitRoad = true))
+        assertEquals(1, session.size, "nothing kept on the pit lane")
+    }
 }

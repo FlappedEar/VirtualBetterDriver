@@ -1,0 +1,254 @@
+package com.flappedear.vbd.coach
+
+import com.flappedear.betterdriver.analysis.focus.FocusChange
+import com.flappedear.betterdriver.analysis.focus.FocusMetric
+import com.flappedear.betterdriver.analysis.focus.FocusRole
+import com.flappedear.betterdriver.analysis.focus.NextSessionPlan
+import com.flappedear.betterdriver.analysis.review.ReviewCompare
+import com.flappedear.betterdriver.analysis.review.ReviewLap
+import com.flappedear.betterdriver.analysis.review.ReviewedSession
+import com.flappedear.betterdriver.analysis.review.reviewSession
+import com.flappedear.betterdriver.analysis.summary.SessionProgress
+import com.flappedear.betterdriver.analysis.summary.quicker
+import com.flappedear.betterdriver.analysis.summary.readEarlierSessions
+import com.flappedear.betterdriver.analysis.summary.slower
+import com.flappedear.betterdriver.coach.CueReview
+import com.flappedear.betterdriver.feature.analysis.AnalysisUi
+import com.flappedear.betterdriver.recorder.Confidence
+import com.flappedear.betterdriver.recorder.RecorderEvent
+import com.flappedear.betterdriver.recorder.store.SessionData
+import com.flappedear.betterdriver.recorder.store.StoredSession
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** One thing to work on next time: the corner, the change to make and the time it is worth. */
+data class NextStep(val name: String, val what: String, val time: String?, val primary: Boolean)
+
+/** One cue the coach said, and what the next pass through its corner did; [improved] null: not driven again. */
+data class SaidCue(val lap: Int, val text: String, val improved: Boolean?, val gain: String?)
+
+/**
+ * What went well and what did not in one sim session (FBBD-506), in Polish, worked out by BetterDriver's
+ * own analysis as the phone shows it: the review ([reviewSession]), the next-session focus
+ * ([NextSessionPlan]), the session against the earlier ones at the track ([SessionProgress]) and what
+ * came of the coach's cues ([CueReview]). VBD only says it in words.
+ */
+data class SessionReport(
+    val id: String,
+    val startUtcMillis: Long,
+    val track: String?,
+    val car: String?,
+    val laps: List<ReviewLap>,
+    val bestLapSeconds: Double?,
+    val theoreticalBestSeconds: Double?,
+    val typicalLapSeconds: Double?,
+    val lapSpreadSeconds: Double?,
+    val good: List<String>,
+    val bad: List<String>,
+    val next: List<NextStep>,
+    val cues: List<SaidCue>,
+    val cueSummary: String,
+    /** Why there is no analysis of laps (no track, no whole lap), or null. */
+    val note: String?,
+)
+
+/** A session's [report], with its analysis kept for lap comparisons. */
+class ReviewedReport internal constructor(val report: SessionReport, private val reviewed: ReviewedSession) {
+    /** The best lap against timed lap [index] (as [SessionReport.laps]) by distance; null without. */
+    fun compare(index: Int): ReviewCompare? = runCatching { reviewed.compare(index) }.getOrNull()
+}
+
+object SessionReports {
+    private const val MaxListed = 3
+    private const val MillisPerSecond = 1000.0
+
+    /** Reads and analyses session [id] of [store]; slow (seconds), never on the UI thread. */
+    fun of(store: SimStore, id: String): ReviewedReport {
+        val listed = store.sessions.list()
+        val summary = requireNotNull(listed.firstOrNull { it.id == id }) { "no session $id" }
+        val data = store.sessions.read(summary.dir, samples = true)
+        val tracks = store.tracks.all()
+        val reviewed = reviewSession(data, tracks)
+        val track = reviewed.review.track
+        val progress = track?.let { t ->
+            val earlier = readEarlierSessions(
+                listed.map { StoredSession(it.id, it.dir.path, it.info, it.state, it.durationMicros) },
+                id, data.info.startUtcMillis, t, tracks,
+                read = { s, samples -> store.sessions.read(File(s.dir), samples) },
+                label = ::sessionLabel,
+            )
+            runCatching { reviewed.progress(earlier) }.getOrNull()
+        }
+        val events = data.events + coachEvents(store.coachLogDir, id)
+        val screen = runCatching { reviewed.defaultScreen() }.getOrNull()
+        return ReviewedReport(report(data, reviewed, screen, progress, reviewed.focusPlan, CueReview.of(events)), reviewed)
+    }
+
+    /**
+     * The coach's events of session [id]: the import keeps none, so they are read from the drive's log in
+     * [dir], which ends with the session it was saved as ("<t>\tsession\t<id>", see [Drive]).
+     */
+    fun coachEvents(dir: File, id: String): List<RecorderEvent> {
+        val logs = dir.listFiles { f -> f.name.endsWith(".log") }.orEmpty()
+        for (log in logs.sortedByDescending { it.name }) {
+            val lines = runCatching { log.readLines() }.getOrNull() ?: continue
+            val last = lines.lastOrNull { it.isNotBlank() }?.split('\t') ?: continue
+            if (last.size < 3 || last[1] != "session" || last[2] != id) continue
+            return lines.mapNotNull { line ->
+                val f = line.split('\t', limit = 3)
+                val t = f.getOrNull(0)?.toLongOrNull()
+                if (t == null || f.size < 3 || f[1] == "session") null else RecorderEvent(t, f[1], f[2])
+            }
+        }
+        return emptyList()
+    }
+
+    @Suppress("LongMethod", "CyclomaticComplexMethod") // One summary, read top to bottom.
+    internal fun report(
+        data: SessionData,
+        reviewed: ReviewedSession,
+        screen: AnalysisUi?,
+        progress: SessionProgress?,
+        plan: NextSessionPlan?,
+        cues: CueReview,
+    ): SessionReport {
+        val review = reviewed.review
+        val laps = review.laps
+        val good = mutableListOf<String>()
+        val bad = mutableListOf<String>()
+
+        val fastest = laps.firstOrNull { it.fastest }
+        if (fastest != null) good += "Najlepsze okrążenie: ${fastest.number}. – ${lapTime(fastest.seconds)}"
+        progress?.let { p ->
+            val delta = p.bestDeltaSeconds
+            if (p.newBest && delta != null) {
+                good += "Nowy rekord toru: o ${seconds(-delta)} szybciej niż dotąd"
+            } else if (delta != null && delta > 0 && p.earlierBestSeconds != null) {
+                bad += "Najlepsze okrążenie o ${seconds(delta)} wolniejsze od rekordu (${lapTime(p.earlierBestSeconds!!)}, ${p.earlierBestLabel})"
+            }
+            p.typicalDeltaSeconds?.let {
+                if (it < 0) good += "Typowe okrążenie o ${seconds(-it)} szybsze niż w poprzedniej sesji"
+                if (it > 0) bad += "Typowe okrążenie o ${seconds(it)} wolniejsze niż w poprzedniej sesji"
+            }
+            p.spreadDeltaSeconds?.let {
+                if (it < -0.05) good += "Równiejsze okrążenia niż poprzednio (rozrzut ${seconds(p.lapSpreadSeconds!!)})"
+                if (it > 0.05) bad += "Mniej równe okrążenia niż poprzednio (rozrzut ${seconds(p.lapSpreadSeconds!!)})"
+            }
+            quicker(p.changes).take(MaxListed).forEach {
+                good += "${polishName(it.name)}: o ${seconds(-it.deltaSeconds)} szybciej niż w poprzedniej sesji"
+            }
+            slower(p.changes).take(MaxListed).forEach {
+                bad += "${polishName(it.name)}: o ${seconds(it.deltaSeconds)} wolniej niż w poprzedniej sesji"
+            }
+        }
+        // The steadiest corner: the one the driver can already repeat.
+        screen?.sectors?.filter { it.corner && it.spreadSeconds != null }?.minByOrNull { it.spreadSeconds!! }
+            ?.takeIf { (screen.sectors.count { it.corner && it.spreadSeconds != null }) >= 2 }
+            ?.let { good += "${polishName(it.name)}: najbardziej powtarzalny zakręt (rozrzut ${seconds(it.spreadSeconds!!)})" }
+        screen?.gains?.take(MaxListed)?.forEach { g ->
+            val time = g.lossText(::seconds).let(::polishTime)
+            val from = g.bestLapNumber?.let { " (najlepiej na ${it}. okr.)" }.orEmpty()
+            bad += "${polishName(g.name)}: najlepsze okrążenie traci $time do Twojego najlepszego przejazdu$from"
+        }
+
+        val judged = cues.cues.filter { it.result != null }
+        val worked = judged.filter { it.result!!.improved }
+        if (worked.isNotEmpty()) good += "Wskazówki coacha zadziałały: ${worked.size} z ${judged.size}"
+        if (judged.size > worked.size) bad += "Wskazówki bez poprawy: ${judged.size - worked.size} z ${judged.size}"
+
+        val note = when {
+            review.track == null -> "Sesja bez toru: brak okrążeń do analizy."
+            laps.isEmpty() -> "Brak pełnego okrążenia: nie ma czego analizować."
+            else -> null
+        }
+        return SessionReport(
+            id = data.id,
+            startUtcMillis = data.info.startUtcMillis,
+            track = review.track?.displayName ?: data.info.track.ifBlank { null },
+            car = data.info.car.ifBlank { null },
+            laps = laps,
+            bestLapSeconds = review.bestLapSeconds,
+            theoreticalBestSeconds = review.theoreticalBestSeconds,
+            typicalLapSeconds = progress?.lapMedianSeconds,
+            lapSpreadSeconds = progress?.lapSpreadSeconds,
+            good = good,
+            bad = bad,
+            next = plan?.focuses.orEmpty().map { f ->
+                NextStep(
+                    name = polishName(f.name),
+                    what = f.changes.mapNotNull(::changeText).joinToString("; ")
+                        .ifEmpty { "Porównaj szybsze i wolniejsze przejazdy tego zakrętu" },
+                    time = f.timeAvailableSeconds?.let { s ->
+                        if (f.timeConfidence == Confidence.HIGH) "do zyskania ${seconds(s)}" else "do zyskania trochę czasu"
+                    },
+                    primary = f.role == FocusRole.Primary,
+                )
+            },
+            cues = cues.cues.map { c ->
+                SaidCue(
+                    lap = c.cue.lap,
+                    text = c.cue.text,
+                    improved = c.result?.improved,
+                    gain = c.result?.takeIf { it.confidence == Confidence.HIGH }?.let {
+                        val s = it.gainMicros / 1_000_000.0
+                        if (s >= 0) "−${seconds(s)}" else "+${seconds(-s)}"
+                    },
+                )
+            },
+            cueSummary = when {
+                cues.cues.isEmpty() -> "Coach nic nie mówił w tej sesji"
+                judged.isEmpty() -> "Wskazówek: ${cues.cues.size}"
+                else -> "Wskazówek: ${cues.cues.size} · poprawa w ${worked.size} z ${judged.size} zakrętów"
+            },
+            note = note,
+        )
+    }
+
+    /**
+     * One change of a focus in words: a braking point is metres along the lap (later is positive), a
+     * speed is faster when positive. The number only when the core says it may be said ([FocusChange.precise]).
+     */
+    fun changeText(c: FocusChange): String? {
+        val d = c.delta
+        if (!d.isFinite() || d == 0.0) return null
+        val amount = abs(d).roundToInt()
+        val number = c.precise && amount > 0
+        return when (c.metric) {
+            FocusMetric.BrakingPoint ->
+                (if (d > 0) "Hamuj później" else "Hamuj wcześniej") + if (number) " (o ok. $amount m)" else ""
+            FocusMetric.MinimumSpeed ->
+                (if (d > 0) "Więcej prędkości w szczycie" else "Mniej prędkości w szczycie") +
+                    if (number) " (o ok. $amount ${c.unit})" else ""
+            FocusMetric.ExitSpeed ->
+                (if (d > 0) "Szybsze wyjście" else "Spokojniejsze wyjście") + if (number) " (o ok. $amount ${c.unit})" else ""
+        }
+    }
+
+    /** The analysis names segments in English ("Corner 3", "Corners 2–3", "Straight 1"); in Polish. */
+    fun polishName(name: String): String = name
+        .replace(Regex("^Corners "), "Zakręty ")
+        .replace(Regex("^Corner "), "Zakręt ")
+        .replace(Regex("^Straight "), "Prosta ")
+
+    /** The core's words for a time it will not give a number for. */
+    private fun polishTime(text: String): String = when {
+        text.firstOrNull()?.isDigit() == true -> text
+        text.contains("unclear", ignoreCase = true) -> "niejasną ilość czasu"
+        else -> "trochę czasu"
+    }
+
+    fun seconds(s: Double): String = String.format(Locale.ROOT, "%.2f s", s)
+
+    fun lapTime(seconds: Double): String {
+        val ms = (seconds * MillisPerSecond).roundToInt()
+        return String.format(Locale.ROOT, "%d:%02d.%03d", ms / 60_000, ms / 1000 % 60, ms % 1000)
+    }
+
+    fun sessionLabel(startUtcMillis: Long): String =
+        DateTimeFormatter.ofPattern("dd.MM HH:mm").format(Instant.ofEpochMilli(startUtcMillis).atZone(ZoneId.systemDefault()))
+}
