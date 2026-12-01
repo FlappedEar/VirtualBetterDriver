@@ -68,6 +68,12 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
     private val stop = AtomicBoolean(false)
     private val busy = AtomicBoolean(false)
 
+    /** What happened to each drive, and every error (FBBD-500). */
+    val log = AppLog(File(store.dir, "app.log"))
+
+    /** The threads that may be saving a session: [close] waits for them. */
+    private val workers = java.util.Collections.synchronizedList(ArrayList<Thread>())
+
     @Volatile
     private var voice: SimVoice? = null
 
@@ -83,12 +89,45 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
             listener.connection("Na żywo tylko na Windowsie z iRacingiem", false)
             return
         }
-        Thread({ runLive() }, "iracing").apply { isDaemon = true }.start()
+        log.line("start: data ${store.dir}")
+        worker("iracing") {
+            try {
+                runLive()
+            } catch (e: Throwable) {
+                log.error("live loop stopped", e)
+                listener.connection("Błąd: ${e.message} (szczegóły w app.log)", false)
+            }
+        }
     }
 
+    /**
+     * Stops following iRacing and waits for the drive under way to be saved (FBBD-500): the session is
+     * written only at its end, so leaving at once, as before, lost a whole drive when the window closed.
+     */
     fun close() {
+        log.line("closing")
         stop.set(true)
+        val deadline = System.nanoTime() + CloseWaitNanos
+        for (t in workers.toList()) {
+            val left = (deadline - System.nanoTime()) / NanosPerMilli
+            if (left > 0) t.join(left)
+            if (t.isAlive) log.line("closing: ${t.name} still busy, left behind")
+        }
         voice?.close()
+        log.line("closed")
+    }
+
+    private fun worker(name: String, work: () -> Unit) {
+        val t = Thread({
+            try {
+                work()
+            } finally {
+                workers.remove(Thread.currentThread())
+            }
+        }, name)
+        t.isDaemon = true
+        workers += t
+        t.start()
     }
 
     private fun newVoice() {
@@ -145,6 +184,7 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
         val v = voice
         val clips = v?.clipsReady == true
         val laps = LapWatch()
+        log.line("drive ${if (replay) "replay" else "live"}: ${facts.trackDisplayName} ${facts.trackConfigName ?: ""} / ${facts.carName}")
         listener.driveStarted(
             listOfNotNull(facts.trackDisplayName, facts.trackConfigName).joinToString(" · ").ifEmpty { "?" },
             facts.carName ?: "?",
@@ -157,12 +197,18 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
         ).also { d -> v?.now = d::now }
     }
 
-    private fun describe(made: Result<ImportedSession?>): String = made.fold(
+    private fun describe(made: Result<ImportedSession?>): String {
+        made.fold(
+            onSuccess = { log.line("drive end: ${it?.let { s -> "saved ${s.id}" } ?: "too short, not saved"}") },
+            onFailure = { log.error("drive end: not saved", it) },
+        )
+        return made.fold(
         onSuccess = { s ->
             s?.let { "Zapisano sesję: ${it.detection.placeName ?: "bez toru"}" } ?: "Sesja za krótka, nie zapisano"
         },
         onFailure = { "Nie zapisano: ${it.message}" },
-    )
+        )
+    }
 
     private fun runLive() {
         LiveLoop(
@@ -177,6 +223,7 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
                 listener.sessionsChanged()
             },
             status = { text ->
+                log.line("iRacing: $text")
                 when (text) {
                     "waiting for iRacing" -> listener.connection("Czekam na iRacing", false)
                     "iRacing found" -> listener.connection("iRacing uruchomiony", true)
@@ -196,7 +243,8 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
      */
     fun replay(file: Path, coached: Boolean, done: (String) -> Unit) {
         if (!busy.compareAndSet(false, true)) return done("Trwa inna sesja")
-        Thread({
+        log.line("replay ${if (coached) "coached" else "import"}: $file")
+        worker("replay") {
             val text = runCatching {
                 IbtFile.open(file).use { ibt ->
                     val d = IbtReplay.replay(ibt, if (coached) 1.0 else 0.0, store.paths) { facts, utc ->
@@ -204,12 +252,15 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
                     }
                     describe(runCatching { d.finish() })
                 }
-            }.getOrElse { "Nie udało się: ${it.message}" }
+            }.getOrElse {
+                log.error("replay failed", it)
+                "Nie udało się: ${it.message}"
+            }
             busy.set(false)
             listener.driveEnded(text)
             listener.sessionsChanged()
             done(text)
-        }, "replay").apply { isDaemon = true }.start()
+        }
     }
 
     /** Lap times from iRacing's lap count, for the screen; the session itself is timed by BetterDriver. */
@@ -248,6 +299,10 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
 
     private companion object {
         const val MicrosPerSecond = 1_000_000.0
+        const val NanosPerMilli = 1_000_000L
+
+        /** How long closing waits for a session to be saved: a long drive takes a few seconds. */
+        const val CloseWaitNanos = 60_000_000_000L
         const val ShowEveryNanos = 100_000_000L
         const val KmhPerMs = 3.6
         const val Percent = 100.0

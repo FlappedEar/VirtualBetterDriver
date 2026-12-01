@@ -118,10 +118,13 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
         add(pages, BorderLayout.CENTER)
         addWindowListener(object : WindowAdapter() {
             override fun windowClosed(e: WindowEvent) {
+                // Waits for the drive under way to be saved (FBBD-500).
                 engine.close()
                 System.exit(0)
             }
         })
+        // Errors no screen shows go to app.log (FBBD-500).
+        Thread.setDefaultUncaughtExceptionHandler { t, e -> engine.log.error("uncaught in ${t.name}", e) }
         refreshSessions()
         engine.start()
     }
