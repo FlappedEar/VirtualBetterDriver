@@ -254,23 +254,29 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
             fillsViewportHeight = true
         }
         val note = Look.label(" ", 13f, color = Look.Muted)
-        fun chooseIbt(): java.io.File? {
-            val chooser = JFileChooser(System.getProperty("user.home") + "\\Documents\\iRacing\\telemetry").apply {
-                fileFilter = FileNameExtensionFilter("iRacing telemetry (.ibt)", "ibt")
+        fun chooseIbt(live: Boolean = false): java.io.File? {
+            val start = if (live) engine.store.liveDir.path else System.getProperty("user.home") + "\\Documents\\iRacing\\telemetry"
+            val chooser = JFileChooser(start).apply {
+                fileFilter = if (live) {
+                    FileNameExtensionFilter("iRacing (.ibt) albo jazda na żywo (.vbo)", "ibt", "vbo")
+                } else {
+                    FileNameExtensionFilter("iRacing telemetry (.ibt)", "ibt")
+                }
             }
             return if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
         }
-        val import = JButton("Importuj plik .ibt").apply {
+        val import = JButton("Importuj plik").apply {
+            toolTipText = "Plik .ibt z iRacinga albo zapisana jazda na żywo (.vbo) jako sesja, bez coacha"
             addActionListener {
-                val f = chooseIbt() ?: return@addActionListener
+                val f = chooseIbt(live = true) ?: return@addActionListener
                 note.text = "Importuję ${f.name}…"
                 engine.replay(f.toPath(), coached = false) { t -> SwingUtilities.invokeLater { note.text = t } }
             }
         }
-        val replay = JButton("Odtwórz .ibt z coachem").apply {
-            toolTipText = "Plik jedzie jeszcze raz w czasie rzeczywistym, a coach mówi jak na żywo. Wynik widać na ekranie Jazda."
+        val replay = JButton("Odtwórz z coachem").apply {
+            toolTipText = "Plik .ibt albo zapisana jazda na żywo (.vbo) jedzie jeszcze raz w czasie rzeczywistym, a coach mówi jak na żywo. Wynik widać na ekranie Jazda."
             addActionListener {
-                val f = chooseIbt() ?: return@addActionListener
+                val f = chooseIbt(live = true) ?: return@addActionListener
                 note.text = "Odtwarzam ${f.name} w czasie rzeczywistym (ekran Jazda)…"
                 engine.replay(f.toPath(), coached = true) { t -> SwingUtilities.invokeLater { note.text = t } }
             }
@@ -295,12 +301,17 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
             }
         })
         exportNote = note
+        val vboFolder = JButton("Folder VBO").apply {
+            toolTipText = "Każda zapisana sesja trafia tu od razu jako plik VBO: ${engine.vboDir.path}"
+            addActionListener { runCatching { Desktop.getDesktop().open(engine.vboDir.apply { mkdirs() }) } }
+        }
         val folder = JButton("Otwórz folder danych").apply {
             addActionListener { runCatching { Desktop.getDesktop().open(engine.store.dir.apply { mkdirs() }) } }
         }
         val buttons = JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply {
             isOpaque = false
             add(folder)
+            add(vboFolder)
             add(replay)
             add(import)
             add(exportVbo)

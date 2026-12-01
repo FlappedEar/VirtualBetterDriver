@@ -6,6 +6,7 @@ import com.flappedear.betterdriver.coach.CoachVoiceOut
 import com.flappedear.betterdriver.coach.Verbosity
 import com.flappedear.betterdriver.transfer.foreign.ImportedSession
 import com.flappedear.vbd.bridge.IracingSample
+import com.flappedear.vbd.bridge.LiveVbo
 import com.flappedear.vbd.iracing.SessionFacts
 import java.io.File
 import java.io.PrintWriter
@@ -23,8 +24,8 @@ import java.time.format.DateTimeFormatter
 @Suppress("LongParameterList") // What one drive needs, one parameter each.
 class Drive(
     private val store: SimStore,
-    facts: SessionFacts,
-    utcMicros: (sessionTime: Double) -> Long,
+    private val facts: SessionFacts,
+    private val utcMicros: (sessionTime: Double) -> Long,
     settings: CoachSettings,
     voice: CoachVoiceOut?,
     path: String,
@@ -34,6 +35,11 @@ class Drive(
     onStatus: (CoachStatus) -> Unit = {},
     /** Hears every sample, kept or not: for a screen. */
     private val onSample: (IracingSample) -> Unit = {},
+    /**
+     * Where the drive is written as it is driven, every sample at full rate with the raw channels
+     * ([LiveVbo], FBBD-508), as "<id>.vbo"; null: not written (replays).
+     */
+    private val liveDir: File? = null,
 ) {
     /** The drive's id: its start time, as the coach and its log name it. */
     val id: String = "sim-" + LocalDateTime.now().format(IdFormat)
@@ -42,6 +48,11 @@ class Drive(
         store.coachLogDir.mkdirs()
         PrintWriter(File(store.coachLogDir, "$id.log").bufferedWriter(), true)
     }
+
+    /** The drive as it is driven, from its first sample on; null without [liveDir]. */
+    var liveFile: File? = null
+        private set
+    private var live: LiveVbo? = null
 
     @Volatile
     private var lastNanos = System.nanoTime()
@@ -67,6 +78,13 @@ class Drive(
     }
 
     fun sample(s: IracingSample) {
+        if (liveDir != null && s.sessionTime.isFinite()) {
+            val l = live ?: runCatching {
+                val f = File(liveDir, "$id.vbo")
+                LiveVbo(f, facts, utcMicros(s.sessionTime) / MicrosPerMilli).also { liveFile = f }
+            }.getOrNull()?.also { live = it }
+            l?.sample(s, utcMicros(s.sessionTime))
+        }
         session?.sample(s)
         lastNanos = System.nanoTime()
         onSample(s)
@@ -82,6 +100,7 @@ class Drive(
         } finally {
             coach?.close()
             log?.close()
+            live?.close()
         }
         session = null
         return made
@@ -102,6 +121,7 @@ class Drive(
 
     private companion object {
         const val NanosPerMicro = 1_000L
+        const val MicrosPerMilli = 1_000L
         val IdFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
     }
 }
