@@ -82,7 +82,11 @@ private fun liveVars(): Int {
         return 1
     }
     live.use {
-        val header = it.header()
+        val header = it.headerOrNull() ?: run {
+            // FBBD-495: the sim is running but has not loaded a session yet.
+            System.err.println("iRacing is running but has no telemetry yet. Load a session (e.g. Test Drive) and get in the car.")
+            return 1
+        }
         println("Live telemetry: ${header.tickRate} Hz, ${header.numVars} variables, connected: ${header.connected}")
         val facts = SessionFacts.of(it.sessionInfo(header).second)
         println("Session: ${facts.trackDisplayName} ${facts.trackConfigName.orEmpty()}, ${facts.carName}")
