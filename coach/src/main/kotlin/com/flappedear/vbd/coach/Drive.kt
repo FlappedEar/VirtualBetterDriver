@@ -4,6 +4,7 @@ import com.flappedear.betterdriver.coach.CoachSettings
 import com.flappedear.betterdriver.coach.CoachStatus
 import com.flappedear.betterdriver.coach.CoachVoiceOut
 import com.flappedear.betterdriver.coach.Verbosity
+import com.flappedear.betterdriver.timing.track.TrackRevision
 import com.flappedear.betterdriver.transfer.foreign.ImportedSession
 import com.flappedear.vbd.bridge.IracingSample
 import com.flappedear.vbd.bridge.LiveVbo
@@ -96,6 +97,11 @@ class Drive(
             session?.finish().also { s ->
                 // Ties the log to the session it coached, for the review of the cues.
                 log?.println("${lastMicros()}\tsession\t${s?.id ?: "not kept"}")
+                // The track's corner numbers for the next drive's coach (FBBD-503); a failure costs only them.
+                s?.let { kept ->
+                    val identity = runCatching { store.keepIdentity(kept.id) }
+                    log?.println("${lastMicros()}\tidentity\t" + identity.fold({ describe(it) }, { "failed: $it" }))
+                }
             }
         } finally {
             coach?.close()
@@ -105,6 +111,9 @@ class Drive(
         session = null
         return made
     }
+
+    private fun describe(r: TrackRevision?) =
+        r?.let { "r${it.number}, ${it.corners.size} corners" } ?: "none"
 
     private fun lastMicros() = session?.lastMicros ?: 0L
 

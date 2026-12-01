@@ -66,8 +66,12 @@ class SimSession(
         // Deleted first: BetterDriver's TrackStore replaces a track file with File.renameTo, which on
         // Windows fails while the file exists (the core's CoreFiles.move on the JVM).
         store.tracks.delete(SimTracks.coachId(facts))
-        track = store.tracks.save(t?.copy(startFinish = line, center = centre(line)) ?: SimTracks.track(facts, line))
+        track = store.tracks.save(t?.copy(startFinish = line, center = centre(line)) ?: newTrack(line))
     }
+
+    /** A new track for this car, with the corners another car's track at this layout has (FBBD-503). */
+    private fun newTrack(line: TrackLine) = SimTracks.track(facts, line)
+        .let { t -> t.copy(identity = store.layoutIdentity(SimTracks.id(facts), t.id)) }
 
     private fun centre(l: TrackLine) = GeoPoint((l.left.lat + l.right.lat) / 2, (l.left.lon + l.right.lon) / 2)
 
@@ -91,7 +95,7 @@ class SimSession(
         }
         if (track == null) {
             val line = if (raw != null) SimTracks.crossing(raw, s) ?: lineAfterGap(s) else lineAfterGap(s)
-            line?.let { track = store.tracks.save(SimTracks.track(facts, it)) }
+            line?.let { track = store.tracks.save(newTrack(it)) }
         }
         val step = 1.0 / rateHz
         if (!inGap && s.sessionTime < nextTime - step * Tolerance) return

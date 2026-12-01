@@ -3,6 +3,7 @@ package com.flappedear.vbd.coach
 import com.flappedear.betterdriver.coach.CoachLanguage
 import com.flappedear.betterdriver.coach.CoachSettings
 import com.flappedear.betterdriver.coach.CoachVoiceOut
+import com.flappedear.betterdriver.coach.CueEngine
 import com.flappedear.betterdriver.coach.CueSound
 import com.flappedear.betterdriver.coach.CueSoundStart
 import com.flappedear.betterdriver.coach.Verbosity
@@ -106,6 +107,39 @@ class SimSessionTest {
         assertTrue(voice.said.isNotEmpty(), "the coach said something")
         val log = File(store.coachLogDir, "${d.id}.log")
         assertTrue(log.isFile && log.readText().isNotBlank(), "the coach's events are logged")
+    }
+
+    @Test
+    fun `a kept drive gives the track its corner numbers - the next drive's coach says them`() {
+        val store = SimStore(dir)
+        val made = assertNotNull(drive(store, laps = 4, day = 0).finish())
+        val id = assertNotNull(store.sessions.read(made.id).savedTrackId())
+        val identity = assertNotNull(store.tracks.get(id)?.identity, "the analysis made the track's corners (FBBD-503)")
+        assertEquals(listOf(1, 2), identity.corners.map { it.number }, "two hairpins: ${identity.segments}")
+        assertTrue(identity.corners.all { it.label == null }, "no names unless the driver gives them")
+        val voice = Heard()
+        assertNotNull(drive(store, laps = 4, day = 1, voice = voice).finish())
+        val track = assertNotNull(store.tracks.get(id))
+        val coach = CueEngine(track, CoachSettings(Verbosity.Full), assertNotNull(store.library.reference(track))).corners
+        assertEquals(listOf("c1", "c2"), coach.map { it.cornerId }, "the coach's corners are the track's")
+        assertTrue(coach.all { it.entryAt != null }, "brake points counted to the corner's start: $coach")
+        // Every corner the coach named is one of the track's numbers, never its own count.
+        val turns = voice.said.mapNotNull { Regex("^Turn (\\d+),").find(it)?.groupValues?.get(1)?.toInt() }
+        assertTrue(turns.all { it in 1..2 }, "said: ${voice.said}")
+        // The identity is kept, not made again, by the next session.
+        assertEquals(identity.number, store.tracks.get(id)?.identity?.number)
+    }
+
+    @Test
+    fun `another car at the same layout starts with the layout's corner numbers`() {
+        val store = SimStore(dir)
+        assertNotNull(drive(store, laps = 4, day = 0).finish())
+        val first = assertNotNull(store.tracks.all().single().identity)
+        val other = SessionFacts.of(OvalLaps.yaml().replace("Test Car", "Other Car"))
+        val session = SimSession(store, other, { 0L })
+        session.knownLine(store.tracks.all().single().startFinish!!)
+        assertEquals("ir-4242-other-car", session.track?.id)
+        assertEquals(first, session.track?.identity)
     }
 
     @Test
