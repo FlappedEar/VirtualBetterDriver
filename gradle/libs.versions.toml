@@ -15,6 +15,7 @@ betterdriver-recorder = { module = "BetterDriver:recorder" }
 betterdriver-transfer = { module = "BetterDriver:transfer" }
 betterdriver-timing = { module = "BetterDriver:timing" }
 betterdriver-coach = { module = "BetterDriver:coach" }
+betterdriver-analysis = { module = "BetterDriver:analysis" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
