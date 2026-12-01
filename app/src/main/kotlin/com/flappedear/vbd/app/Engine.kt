@@ -225,14 +225,10 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
         val vbo = made.getOrNull()?.let(::saveVbo)
         return made.fold(
         onSuccess = { s ->
-<<<<<<< HEAD
             s?.let {
                 "Zapisano sesję: ${it.detection.placeName ?: "bez toru"}" + (if (vbo != null) " · plik VBO w Dokumentach" else "") +
                     " · analiza w zakładce Analiza"
             } ?: "Sesja za krótka, nie zapisano"
-=======
-            s?.let { "Zapisano sesję: ${it.detection.placeName ?: "bez toru"} · analiza w zakładce Analiza" } ?: "Sesja za krótka, nie zapisano"
->>>>>>> 120d09ca936e58981dcd580d0dbdd33c4af1349b
         },
         onFailure = { "Nie zapisano: ${it.message}" },
         )
