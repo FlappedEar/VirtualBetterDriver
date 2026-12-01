@@ -123,7 +123,7 @@ private class DeltaChart : JComponent() {
                 g.fillRect(x(a).toInt(), top, (x(b) - x(a)).toInt().coerceAtLeast(1), h)
             }
             g.color = muted
-            g.drawString(SessionReports.polishName(band.name).replace("Zakręt ", "Z").replace("Zakręty ", "Z"), x(band.startMeters) + 2, top - 5)
+            g.drawString(SessionReports.polishName(band.name).replace("Zakręt ", "Z").replace("Zakręty ", "Z"), x(band.startMeters) + 2f, (top - 5).toFloat())
         }
         g.color = rule
         g.drawLine(left, y(0.0).toInt(), left + w, y(0.0).toInt())
