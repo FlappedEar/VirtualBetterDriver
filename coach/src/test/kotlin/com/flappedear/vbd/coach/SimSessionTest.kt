@@ -75,6 +75,8 @@ class SimSessionTest {
         val facts = SessionFacts.of(OvalLaps.yaml(17))
         assertEquals("ir-17", SimTracks.id(facts))
         assertEquals("Test Oval - Full", SimTracks.name(facts))
+        assertEquals("ir-17-test-car", SimTracks.coachId(facts))
+        assertEquals("Test Oval - Full (Test Car)", SimTracks.coachName(facts))
     }
 
     @Test
@@ -82,9 +84,9 @@ class SimSessionTest {
         val store = SimStore(dir)
         val d = drive(store, laps = 4, day = 0)
         val track = assertNotNull(d.track)
-        assertEquals("ir-4242", track.id)
+        assertEquals("ir-4242-test-car", track.id, "the coach learns per track and car")
         val made = assertNotNull(d.finish())
-        assertEquals("ir-4242", store.sessions.read(made.id).savedTrackId())
+        assertEquals("ir-4242-test-car", store.sessions.read(made.id).savedTrackId())
         assertEquals(listOf(track.id), store.tracks.all().map { it.id })
         val reference = assertNotNull(store.library.reference(track), "the first session is the reference")
         assertEquals(2, reference.corners.size, "two hairpins: ${reference.corners}")
@@ -101,5 +103,18 @@ class SimSessionTest {
         assertTrue(voice.said.isNotEmpty(), "the coach said something")
         val log = File(store.coachLogDir, "${d.id}.log")
         assertTrue(log.isFile && log.readText().isNotBlank(), "the coach's events are logged")
+    }
+
+    @Test
+    fun `worked-out positions that start just past the line still make the line there`() {
+        val session = SimSession(SimStore(dir), SessionFacts.of(OvalLaps.yaml(17)), { 0L })
+        // Crossed without a position (the path was not known yet), then placed from the line on.
+        session.sample(sample(1.0, -1.0, 0.0, 3997.0).copy(lat = Double.NaN, lon = Double.NaN))
+        session.sample(sample(1.1, 2.0, 0.0, 2.0))
+        assertNull(session.track, "one sample gives no direction yet")
+        session.sample(sample(1.2, 6.0, 0.0, 6.0))
+        val line = assertNotNull(session.track).startFinish!!
+        val middle = GeoPoint((line.left.lat + line.right.lat) / 2, (line.left.lon + line.right.lon) / 2)
+        assertTrue(distanceMeters(middle, GeoPoint(50.0, 19.0)) < 0.01, "the line is at x = 0")
     }
 }

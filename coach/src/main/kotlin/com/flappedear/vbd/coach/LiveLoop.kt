@@ -4,6 +4,8 @@ import com.flappedear.betterdriver.transfer.foreign.ImportedSession
 import com.flappedear.betterdriver.timing.geo.GeoPoint
 import com.flappedear.vbd.bridge.DeadReckoning
 import com.flappedear.vbd.bridge.IracingSampleReader
+import com.flappedear.vbd.bridge.SimTracks
+import com.flappedear.vbd.bridge.TrackPaths
 import com.flappedear.vbd.iracing.IrsdkFormatException
 import com.flappedear.vbd.iracing.LiveTelemetry
 import com.flappedear.vbd.iracing.SessionFacts
@@ -19,6 +21,8 @@ class LiveLoop(
     private val begin: (facts: SessionFacts, utcMicros: (sessionTime: Double) -> Long) -> Drive,
     private val ended: (Drive, Result<ImportedSession?>) -> Unit,
     private val status: (String) -> Unit = {},
+    /** Track paths kept between sessions (FBBD-499): at a known track, positions from the first metre. */
+    private val paths: TrackPaths? = null,
 ) {
     private var drive: Drive? = null
     private var positions: DeadReckoning? = null
@@ -83,8 +87,9 @@ class LiveLoop(
                 if (drive == null) {
                     val facts = SessionFacts.of(live.sessionInfo(header).second)
                     // iRacing's live data has no Lat/Lon (FBBD-496): positions are worked out instead.
-                    positions = if (!r.hasPositions && r.canDeadReckon) DeadReckoning(anchorOf(facts)) else null
+                    positions = if (!r.hasPositions && r.canDeadReckon) positionsFor(facts, paths) else null
                     when {
+                        positions?.ready == true -> status(KnownPathStatus)
                         positions != null -> status(DeadReckoningStatus)
                         !r.hasPositions -> status("this iRacing has no Lat and Lon: no session can be recorded")
                     }
@@ -110,8 +115,17 @@ class LiveLoop(
         /** Said when positions are worked out: nothing is recorded or coached until a whole lap is driven. */
         const val DeadReckoningStatus = "positions from speed and heading: recording starts after one whole lap"
 
+        /** Said when the track's path is kept from an earlier session (FBBD-499): recording from the start. */
+        const val KnownPathStatus = "positions from speed and heading on the track's kept path"
+
         /** Where worked-out positions are placed: the track's own place, or a fixed one without it. */
         fun anchorOf(facts: SessionFacts) = GeoPoint(facts.trackLatitude ?: DefaultLat, facts.trackLongitude ?: DefaultLon)
+
+        /** Worked-out positions at [facts]' track, starting from its kept path when there is one. */
+        fun positionsFor(facts: SessionFacts, paths: TrackPaths?): DeadReckoning {
+            val id = SimTracks.id(facts)
+            return DeadReckoning(anchorOf(facts), known = paths?.load(id), onPath = { paths?.save(id, it) })
+        }
 
         private const val DefaultLat = 45.0
         private const val DefaultLon = 10.0

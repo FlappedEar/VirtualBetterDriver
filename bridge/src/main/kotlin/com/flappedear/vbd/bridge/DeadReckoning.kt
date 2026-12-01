@@ -15,7 +15,8 @@ import kotlin.math.sin
  * and coach get positions as from a GNSS receiver.
  *
  * Integration drifts, so no position is given until the car has driven one whole lap without a break:
- * that lap, its end pulled onto its start, becomes the reference path by lap distance. From then on the
+ * that lap, its end pulled onto its start, becomes the reference path by lap distance, kept for the
+ * track's later sessions ([TrackPath]), which then have positions from their first sample. From then on the
  * integrated position is drawn gently towards the reference at the same lap distance, so laps line
  * up with each other and cross the same start/finish line; after a break (pits, off track) the car is
  * put back on the reference at its lap distance.
@@ -24,7 +25,14 @@ import kotlin.math.sin
  * real map by however iRacing's yaw is measured. One track always gets the same turn, so its sessions
  * compare with each other.
  */
-class DeadReckoning(anchor: GeoPoint, private val heading: Heading = Heading.Default) {
+class DeadReckoning(
+    anchor: GeoPoint,
+    private val heading: Heading = Heading.Default,
+    /** The track's path from an earlier session, if any (FBBD-499): positions from the first sample. */
+    known: TrackPath? = null,
+    /** Hears the path once the first whole lap has made it, to keep it for later sessions. */
+    private val onPath: (TrackPath) -> Unit = {},
+) {
     /** How the direction of travel is worked out from iRacing's yaw and velocity, angles anticlockwise from east. */
     enum class Heading {
         /** Yaw anticlockwise, velocity Y to the car's left (a right-handed frame, z up). */
@@ -71,8 +79,8 @@ class DeadReckoning(anchor: GeoPoint, private val heading: Heading = Heading.Def
     private var lapPoints = ArrayList<Xy>()
     private var recording = false
 
-    private var refDists: DoubleArray? = null
-    private var refPoints: List<Xy> = emptyList()
+    private var refDists: DoubleArray? = known?.dists
+    private var refPoints: List<Xy> = known?.points ?: emptyList()
     private var onReference = false
 
     /** True once a reference lap is known and positions are given. */
@@ -139,8 +147,12 @@ class DeadReckoning(anchor: GeoPoint, private val heading: Heading = Heading.Def
             return
         }
         refDists = lapDists.toDoubleArray()
-        refPoints = lapPoints.mapIndexed { i, xy -> xy - gap * (lapDists[i] / length) }
+        // Moved so the start/finish line is at the anchor (FBBD-499): yaw is the track's own, so every
+        // session at a track then draws it in the same place, and a kept path fits the kept track line.
+        val shift = Xy(0.0, 0.0) - lapPoints.first()
+        refPoints = lapPoints.mapIndexed { i, xy -> xy - gap * (lapDists[i] / length) + shift }
         recording = false
+        onPath(TrackPath(refDists!!, refPoints))
         // The car is on the next lap: put it on the reference now.
         at = reference(s.lapDist)
         onReference = true

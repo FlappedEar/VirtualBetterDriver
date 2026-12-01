@@ -3,6 +3,7 @@ package com.flappedear.vbd.coach
 import com.flappedear.betterdriver.coach.CoachFix
 import com.flappedear.betterdriver.timing.circuits.CircuitList
 import com.flappedear.betterdriver.timing.track.Track
+import com.flappedear.betterdriver.timing.track.TrackLine
 import com.flappedear.betterdriver.transfer.foreign.ImportPoint
 import com.flappedear.betterdriver.transfer.foreign.ImportedSession
 import com.flappedear.betterdriver.transfer.foreign.SessionImport
@@ -41,9 +42,11 @@ class SimSession(
     private var inGap = true
     private var previousKept: IracingSample? = null
     private var previousRaw: IracingSample? = null
+    private var firstAfterGap: IracingSample? = null
+    private var lastUnplaced: IracingSample? = null
 
     /** The track, once known: saved before, or made at the first crossing of the line. */
-    var track: Track? = store.tracks.get(SimTracks.id(facts))?.takeIf { it.timeable }
+    var track: Track? = store.tracks.get(SimTracks.coachId(facts))?.takeIf { it.timeable }
         private set
 
     /** Samples kept so far. */
@@ -57,14 +60,16 @@ class SimSession(
         val raw = previousRaw
         previousRaw = s
         if (!s.onTrack || !s.hasPosition || !s.sessionTime.isFinite()) {
+            lastUnplaced = s
             if (!inGap) segment++
             inGap = true
             previousKept = null
             previousRaw = null
             return
         }
-        if (track == null && raw != null) {
-            SimTracks.crossing(raw, s)?.let { line -> track = store.tracks.save(SimTracks.track(facts, line)) }
+        if (track == null) {
+            val line = if (raw != null) SimTracks.crossing(raw, s) ?: lineAfterGap(s) else lineAfterGap(s)
+            line?.let { track = store.tracks.save(SimTracks.track(facts, it)) }
         }
         val step = 1.0 / rateHz
         if (!inGap && s.sessionTime < nextTime - step * Tolerance) return
@@ -79,6 +84,29 @@ class SimSession(
             track?.let(c::start)
             c.fix(fix(t, s))
         }
+    }
+
+    /**
+     * The line when the first sample with a position is already just past it (FBBD-499): worked-out
+     * positions start right at the line, with no sample before it, so the line is placed from that sample
+     * and the next one. Without this the first timed lap was a whole lap later.
+     */
+    private fun lineAfterGap(s: IracingSample): TrackLine? {
+        val a = firstAfterGap
+        firstAfterGap = null
+        if (a == null) {
+            // Only right after a crossing seen without a position: the sample before was on track, a
+            // moment earlier, near the end of the lap.
+            val u = lastUnplaced
+            if (u != null && u.onTrack && s.sessionTime - u.sessionTime < MaxStepSeconds &&
+                u.lapDist - s.lapDist > MinDropMeters && s.lapDist < LineAfterGapMeters
+            ) {
+                firstAfterGap = s
+            }
+            return null
+        }
+        val before = a.copy(lat = 2 * a.lat - s.lat, lon = 2 * a.lon - s.lon, lapDist = a.lapDist + SyntheticLapMeters)
+        return SimTracks.crossing(before, a)
     }
 
     /**
@@ -104,6 +132,10 @@ class SimSession(
     }
 
     private companion object {
+        const val LineAfterGapMeters = 100.0
+        const val SyntheticLapMeters = 1_000_000.0
+        const val MaxStepSeconds = 0.5
+        const val MinDropMeters = 200.0
         const val MicrosPerSecond = 1_000_000.0
         const val MicrosPerMilli = 1_000L
         const val Percent = 100.0

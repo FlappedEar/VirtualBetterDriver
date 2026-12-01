@@ -9,6 +9,7 @@ import com.flappedear.betterdriver.coach.beyondBest
 import com.flappedear.betterdriver.recorder.store.SessionStore
 import com.flappedear.betterdriver.timing.track.Track
 import com.flappedear.betterdriver.timing.track.TrackStore
+import com.flappedear.vbd.bridge.TrackPaths
 import java.io.File
 
 /**
@@ -27,6 +28,9 @@ class SimStore(val dir: File) {
 
     /** The coach's events of each live session, one log file per session (the import keeps no events). */
     val coachLogDir = File(dir, "coach-log")
+
+    /** Each track's path for worked-out positions (FBBD-499). */
+    val paths = TrackPaths(File(dir, "paths"))
 
     /** Pre-rendered cue clips (FBBD-48), one folder per voice and language. */
     val clipsDir = File(dir, "clips")
