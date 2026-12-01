@@ -3,5 +3,7 @@
 dependencies {
     api(project(":bridge"))
     api(libs.betterdriver.coach)
+    // The lap analysis makes the track's corner identity (FBBD-503).
+    implementation(libs.betterdriver.analysis)
     testImplementation(testFixtures(project(":iracing")))
 }
