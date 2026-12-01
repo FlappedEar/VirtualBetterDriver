@@ -63,6 +63,9 @@ class SimSession(
         val t = track
         val old = t?.startFinish
         if (old != null && centre(old).let { LocalFrame(it).toXy(centre(line)).length() } <= LineMovesMeters) return
+        // Deleted first: BetterDriver's TrackStore replaces a track file with File.renameTo, which on
+        // Windows fails while the file exists (the core's CoreFiles.move on the JVM).
+        if (t != null) store.tracks.delete(t.id)
         track = store.tracks.save(t?.copy(startFinish = line, center = centre(line)) ?: SimTracks.track(facts, line))
     }
 
