@@ -29,6 +29,9 @@ class SimStore(val dir: File) {
     /** The coach's events of each live session, one log file per session (the import keeps no events). */
     val coachLogDir = File(dir, "coach-log")
 
+    /** Each live drive as it was driven, every sample with the raw channels ([com.flappedear.vbd.bridge.LiveVbo], FBBD-508). */
+    val liveDir = File(dir, "live")
+
     /** Each track's path for worked-out positions (FBBD-499). */
     val paths = TrackPaths(File(dir, "paths"))
 

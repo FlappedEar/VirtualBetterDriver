@@ -139,6 +139,7 @@ internal fun coach(args: List<String>): Int {
                     if (voice?.clipsReady == true) SimVoice.ClipPath else SimVoice.LivePath,
                     voice?.let { JavaSoundPlayer(o.output).output } ?: "console", realTime = true,
                     events = { _, kind, text -> printEvent(kind, text) }, onStatus = printStatus(),
+                    liveDir = store.liveDir,
                 ).also { d -> voice?.now = d::now }
             },
             ended = { _, made -> println("Session ended: ${describe(made)}") },
@@ -152,24 +153,31 @@ internal fun coach(args: List<String>): Int {
     return 0
 }
 
-/** `vbd replay <file.ibt>`: drives an .ibt file again with the coach, and keeps it as a session. */
+/**
+ * `vbd replay <file.ibt|live.vbo>`: drives an .ibt file, or a live drive the app kept (FBBD-508), again with
+ * the coach, and keeps it as a session.
+ */
 internal fun replay(args: List<String>): Int {
     val o = CoachOptions(args)
-    val path = Path.of(o.rest.firstOrNull() ?: throw IllegalArgumentException("replay needs an .ibt file"))
+    val path = Path.of(o.rest.firstOrNull() ?: throw IllegalArgumentException("replay needs an .ibt file or a live drive .vbo"))
     val store = SimStore(o.data)
     val realTime = o.speed == 1.0
     val voice = if (realTime) windowsVoice(o, store) else null
+    val begin = { facts: SessionFacts, utc: (Double) -> Long ->
+        println("Replaying ${path.fileName}: ${facts.trackDisplayName} ${facts.trackConfigName.orEmpty()}, ${facts.carName}")
+        Drive(
+            store, facts, utc, o.settings(voice?.clipsReady == true), voice ?: PrintedVoice(),
+            if (voice?.clipsReady == true) SimVoice.ClipPath else SimVoice.LivePath,
+            voice?.let { JavaSoundPlayer(o.output).output } ?: "console", realTime = realTime,
+            events = { _, kind, text -> printEvent(kind, text) }, onStatus = printStatus(),
+        ).also { d -> voice?.now = d::now }
+    }
     val drive = try {
-        IbtFile.open(path).use { ibt ->
-            IbtReplay.replay(ibt, o.speed, store.paths) { facts, utc ->
-                println("Replaying ${path.fileName}: ${facts.trackDisplayName} ${facts.trackConfigName.orEmpty()}, ${facts.carName}")
-                Drive(
-                    store, facts, utc, o.settings(voice?.clipsReady == true), voice ?: PrintedVoice(),
-                    if (voice?.clipsReady == true) SimVoice.ClipPath else SimVoice.LivePath,
-                    voice?.let { JavaSoundPlayer(o.output).output } ?: "console", realTime = realTime,
-                    events = { _, kind, text -> printEvent(kind, text) }, onStatus = printStatus(),
-                ).also { d -> voice?.now = d::now }
-            }
+        // A live drive kept as it was driven (FBBD-508) replays 1:1, as an .ibt file does.
+        if (path.toString().endsWith(".vbo", ignoreCase = true)) {
+            IbtReplay.replay(path.toFile(), o.speed, store.paths, begin)
+        } else {
+            IbtFile.open(path).use { ibt -> IbtReplay.replay(ibt, o.speed, store.paths, begin) }
         }
     } catch (e: Exception) {
         voice?.close()
