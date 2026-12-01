@@ -18,10 +18,13 @@ import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
-import java.awt.GridLayout
+import java.awt.GraphicsEnvironment
+import java.awt.Rectangle
+import java.awt.Toolkit
 import java.awt.Insets
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
+import java.util.prefs.Preferences
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -37,6 +40,7 @@ import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.JSpinner
+import javax.swing.KeyStroke
 import javax.swing.JTable
 import javax.swing.JToggleButton
 import javax.swing.SpinnerNumberModel
@@ -54,7 +58,6 @@ private object Look {
     val Text = Color(0xE8ECF1)
     val Muted = Color(0x9AA6B4)
     val Accent = Color(0xF5A524)
-    val Gain = Color(0x4EA1FF)
     val Good = Color(0x3DDC97)
 
     fun card(content: JComponent, title: String? = null): JPanel = JPanel(BorderLayout(0, 10)).apply {
@@ -68,17 +71,6 @@ private object Look {
         font = font.deriveFont(style, size)
         foreground = color
     }
-
-    fun mono(text: String, size: Float) = JLabel(text).apply {
-        font = Font(Font.MONOSPACED, Font.BOLD, size.toInt())
-        foreground = Text
-    }
-}
-
-private fun time(micros: Long?): String {
-    if (micros == null || micros < 0) return "–:––.–––"
-    val ms = micros / 1_000
-    return "%d:%02d.%03d".format(ms / 60_000, ms / 1_000 % 60, ms % 1_000)
 }
 
 /** The window (FBBD-494): Jazda, Sesje and Coach, as in the mock-up. */
@@ -86,38 +78,37 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
     private val engine = Engine(store, this)
 
     private val connection = Look.label("● Czekam na iRacing", 13f, Font.BOLD, Look.Muted)
-    private val track = Look.label("Brak sesji", 22f, Font.BOLD)
-    private val car = Look.label("", 13f, color = Look.Muted)
-    private val cue = Look.label("Wskazówki pojawią się tutaj", 30f, Font.BOLD)
-    private val coachLine = Look.label(" ", 14f, color = Look.Muted)
-    private val lastLap = Look.mono(time(null), 30f)
-    private val bestLap = Look.mono(time(null), 30f)
-    private val currentLap = Look.mono(time(null), 30f)
-    private val laps = Look.mono("0", 30f)
-    private val inputs = Look.label(" ", 13f, color = Look.Muted)
-    private val driveNote = Look.label(" ", 13f, color = Look.Muted)
+    private val prefs = Preferences.userNodeForPackage(MainWindow::class.java).node("window")
+    private var compact = prefs.getBoolean("compact", true)
+    private var pinned = prefs.getBoolean("pinned", true)
+    private var fullBounds: Rectangle? = null
+    private var fullState = NORMAL
+    private val drive = DrivePanel(::toggleMute, ::togglePin, ::toggleLayout)
+    private val sideNav: JComponent
     private val voiceNote = Look.label(" ", 12f, color = Look.Muted)
     private val sessions = DefaultTableModel(arrayOf("Data", "Tor", "Czas trwania", "Sesja"), 0)
-    private var lapCount = 0
 
     init {
         defaultCloseOperation = DISPOSE_ON_CLOSE
-        minimumSize = Dimension(1000, 680)
-        size = Dimension(1180, 760)
-        setLocationRelativeTo(null)
         contentPane.background = Look.Ground
 
         val cards = CardLayout()
         val pages = JPanel(cards).apply {
             background = Look.Ground
-            add(drivePage(), "drive")
+            add(drive, "drive")
             add(sessionsPage(), "sessions")
             add(coachPage(), "coach")
         }
-        add(nav { cards.show(pages, it) }, BorderLayout.WEST)
+        sideNav = nav { cards.show(pages, it) }
+        add(sideNav, BorderLayout.WEST)
         add(pages, BorderLayout.CENTER)
+        applyLayout()
+        rootPane.registerKeyboardAction(
+            { if (compact) toggleLayout() }, KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW,
+        )
         addWindowListener(object : WindowAdapter() {
             override fun windowClosed(e: WindowEvent) {
+                if (compact) rememberCompactPosition()
                 // Waits for the drive under way to be saved (FBBD-500).
                 engine.close()
                 System.exit(0)
@@ -170,48 +161,70 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
         add(body, BorderLayout.CENTER)
     }
 
-    private fun drivePage(): JComponent {
-        val mute = JToggleButton("Wycisz coacha").apply {
-            addActionListener {
-                engine.muted = isSelected
-                text = if (isSelected) "Coach wyciszony" else "Wycisz coacha"
+    private fun toggleMute() {
+        engine.muted = !engine.muted
+        updateControls()
+    }
+
+    private fun togglePin() {
+        pinned = !pinned
+        prefs.putBoolean("pinned", pinned)
+        isAlwaysOnTop = pinned
+        updateControls()
+    }
+
+    private fun toggleLayout() {
+        if (compact) {
+            rememberCompactPosition()
+        } else {
+            fullState = extendedState
+            if (fullState == NORMAL) fullBounds = bounds
+        }
+        compact = !compact
+        prefs.putBoolean("compact", compact)
+        applyLayout()
+    }
+
+    private fun updateControls() = drive.controls(compact, pinned, engine.muted)
+
+    private fun rememberCompactPosition() {
+        if (extendedState != NORMAL) return
+        prefs.putInt("x", x)
+        prefs.putInt("y", y)
+    }
+
+    private fun applyLayout() {
+        extendedState = NORMAL
+        sideNav.isVisible = !compact
+        if (isAlwaysOnTopSupported) isAlwaysOnTop = compact && pinned
+        minimumSize = if (compact) Dimension(386, 325) else Dimension(1000, 680)
+        if (compact) {
+            val x = prefs.getInt("x", Int.MIN_VALUE)
+            val y = prefs.getInt("y", Int.MIN_VALUE)
+            val monitors = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
+            val config = monitors.map { it.defaultConfiguration }.firstOrNull { it.bounds.contains(x, y) }
+                ?: graphicsConfiguration
+            val screen = config.bounds
+            val margins = Toolkit.getDefaultToolkit().getScreenInsets(config)
+            val left = screen.x + margins.left
+            val top = screen.y + margins.top
+            val right = (screen.x + screen.width - margins.right - minimumSize.width).coerceAtLeast(left)
+            val bottom = (screen.y + screen.height - margins.bottom - minimumSize.height).coerceAtLeast(top)
+            val atSavedPosition = config.bounds.contains(x, y)
+            setBounds(
+                if (atSavedPosition) x.coerceIn(left, right) else (right - 16).coerceAtLeast(left),
+                if (atSavedPosition) y.coerceIn(top, bottom) else (top + 16).coerceAtMost(bottom),
+                minimumSize.width, minimumSize.height,
+            )
+        } else {
+            fullBounds?.let { bounds = it } ?: run {
+                size = Dimension(1180, 760)
+                setLocationRelativeTo(null)
             }
+            extendedState = fullState
         }
-        val body = JPanel(BorderLayout(0, 16)).apply { isOpaque = false }
-        body.add(JPanel(BorderLayout()).apply {
-            isOpaque = false
-            add(track, BorderLayout.NORTH)
-            add(car, BorderLayout.SOUTH)
-        }, BorderLayout.NORTH)
-        val center = JPanel(GridBagLayout()).apply { isOpaque = false }
-        val c = GridBagConstraints().apply {
-            fill = GridBagConstraints.BOTH
-            weightx = 1.0
-            gridx = 0
-            insets = Insets(0, 0, 16, 0)
-        }
-        center.add(Look.card(JPanel(BorderLayout(0, 8)).apply {
-            isOpaque = false
-            add(Look.label("Ostatnia wskazówka", 12f, color = Look.Muted), BorderLayout.NORTH)
-            add(cue, BorderLayout.CENTER)
-            add(coachLine, BorderLayout.SOUTH)
-        }), c.apply { gridy = 0; weighty = 0.45 })
-        val tiles = JPanel(GridLayout(1, 4, 14, 0)).apply { isOpaque = false }
-        listOf("Bieżące" to currentLap, "Ostatnie" to lastLap, "Najlepsze" to bestLap, "Okrążenia" to laps).forEach { (name, value) ->
-            tiles.add(Look.card(JPanel(BorderLayout(0, 6)).apply {
-                isOpaque = false
-                add(Look.label(name, 12f, color = Look.Muted), BorderLayout.NORTH)
-                add(value, BorderLayout.CENTER)
-            }))
-        }
-        center.add(tiles, c.apply { gridy = 1; weighty = 0.25 })
-        center.add(Look.card(JPanel(BorderLayout()).apply {
-            isOpaque = false
-            add(inputs, BorderLayout.WEST)
-            add(driveNote, BorderLayout.EAST)
-        }), c.apply { gridy = 2; weighty = 0.0; insets = Insets(0, 0, 0, 0) })
-        body.add(center, BorderLayout.CENTER)
-        return page("Jazda", mute, body)
+        updateControls()
+        revalidate()
     }
 
     private fun sessionsPage(): JComponent {
@@ -344,7 +357,7 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
                     arrayOf<Any>(
                         format.format(Instant.ofEpochMilli(s.info.startUtcMillis).atZone(zone)),
                         name,
-                        time(s.durationMicros).substringBeforeLast('.'),
+                        lapTime(s.durationMicros).substringBeforeLast('.'),
                         s.id,
                     )
                 }
@@ -361,38 +374,23 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
     override fun connection(text: String, connected: Boolean) = ui {
         connection.text = "<html>● $text</html>"
         connection.foreground = if (connected) Look.Good else Look.Muted
+        drive.connection(text)
     }
 
-    override fun driveStarted(track: String, car: String, replay: Boolean) = ui {
-        this.track.text = track
-        this.car.text = car + if (replay) " · odtwarzanie .ibt" else " · nagrywanie"
-        lapCount = 0
-        laps.text = "0"
-        lastLap.text = time(null)
-        bestLap.text = time(null)
-        driveNote.text = "Sesja trwa"
+    override fun driveStarted(track: String, car: String, replay: Boolean) = ui { drive.start(track, car, replay) }
+
+    override fun driveEnded(text: String) = ui { drive.finish(text) }
+
+    override fun lap(number: Int, lapMicros: Long, bestMicros: Long) = ui { drive.lap(lapMicros, bestMicros) }
+
+    override fun running(lapMicros: Long?, speedKmh: Double, throttlePct: Double, brakePct: Double, gear: Int?) = ui {
+        drive.running(lapMicros, speedKmh, throttlePct, brakePct, gear)
     }
 
-    override fun driveEnded(text: String) = ui { driveNote.text = text }
-
-    override fun lap(number: Int, lapMicros: Long, bestMicros: Long) = ui {
-        lapCount++
-        laps.text = lapCount.toString()
-        lastLap.text = time(lapMicros)
-        bestLap.text = time(bestMicros)
-        lastLap.foreground = if (lapMicros == bestMicros) Look.Gain else Look.Text
-    }
-
-    override fun running(lapMicros: Long?, speedKmh: Double, throttlePct: Double, brakePct: Double, gear: Int) = ui {
-        currentLap.text = time(lapMicros)
-        inputs.text = "%.0f km/h   gaz %.0f%%   hamulec %.0f%%   bieg %d".format(speedKmh, throttlePct, brakePct, gear)
-    }
-
-    override fun cue(text: String) = ui { cue.text = "<html>$text</html>" }
+    override fun cue(text: String) = ui { drive.cue(text) }
 
     override fun coachStatus(status: CoachStatus) = ui {
-        coachLine.text = listOfNotNull(status.corner, status.text).joinToString(" · ").ifEmpty { " " }
-        coachLine.foreground = if (status.praise) Look.Good else Look.Muted
+        drive.status(listOfNotNull(status.corner, status.text).joinToString(" · "), status.praise, status.dim)
     }
 
     override fun voiceNote(text: String) = ui { voiceNote.text = "<html>$text</html>" }

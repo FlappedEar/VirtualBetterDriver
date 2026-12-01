@@ -36,7 +36,7 @@ interface EngineListener {
     fun lap(number: Int, lapMicros: Long, bestMicros: Long)
 
     /** The lap running now, and the car's speed. */
-    fun running(lapMicros: Long?, speedKmh: Double, throttlePct: Double, brakePct: Double, gear: Int)
+    fun running(lapMicros: Long?, speedKmh: Double, throttlePct: Double, brakePct: Double, gear: Int?)
 
     /** The coach said [text]. */
     fun cue(text: String)
@@ -274,9 +274,14 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
         private var lapStart = Double.NaN
         private var best = Long.MAX_VALUE
         private var lastShown = 0L
+        private var showedSample = false
 
         fun sample(s: IracingSample) {
             if (!s.onTrack || !s.sessionTime.isFinite()) {
+                if (showedSample) {
+                    listener.running(null, Double.NaN, Double.NaN, Double.NaN, null)
+                    showedSample = false
+                }
                 lap = Double.NaN
                 lapStart = Double.NaN
                 return
@@ -294,9 +299,10 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
             val now = System.nanoTime()
             if (now - lastShown > ShowEveryNanos) {
                 lastShown = now
+                showedSample = true
                 listener.running(
                     lapStart.takeIf { !it.isNaN() }?.let { ((s.sessionTime - it) * MicrosPerSecond).toLong() },
-                    s.speedMs * KmhPerMs, s.throttle * Percent, s.brake * Percent, s.gear.toInt(),
+                    s.speedMs * KmhPerMs, s.throttle * Percent, s.brake * Percent, s.gear.takeIf { it.isFinite() }?.toInt(),
                 )
             }
         }
