@@ -180,6 +180,8 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
                 when (text) {
                     "waiting for iRacing" -> listener.connection("Czekam na iRacing", false)
                     "iRacing found" -> listener.connection("iRacing uruchomiony", true)
+                    // FBBD-496: no Lat/Lon live, so the first whole lap sets the path.
+                    LiveLoop.DeadReckoningStatus -> listener.connection("Jazda: nagrywanie od drugiego pełnego okrążenia", true)
                     else -> listener.connection(text, true)
                 }
             },

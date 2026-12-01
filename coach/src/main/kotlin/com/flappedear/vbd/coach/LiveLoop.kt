@@ -1,6 +1,8 @@
 package com.flappedear.vbd.coach
 
 import com.flappedear.betterdriver.transfer.foreign.ImportedSession
+import com.flappedear.betterdriver.timing.geo.GeoPoint
+import com.flappedear.vbd.bridge.DeadReckoning
 import com.flappedear.vbd.bridge.IracingSampleReader
 import com.flappedear.vbd.iracing.IrsdkFormatException
 import com.flappedear.vbd.iracing.LiveTelemetry
@@ -19,6 +21,7 @@ class LiveLoop(
     private val status: (String) -> Unit = {},
 ) {
     private var drive: Drive? = null
+    private var positions: DeadReckoning? = null
 
     fun run(stop: () -> Boolean) {
         var waiting = false
@@ -78,14 +81,19 @@ class LiveLoop(
                 val current = drive
                 if (current != null && (num != sessionNum && !(num.isNaN() && sessionNum.isNaN()) || s.sessionTime < lastTime)) end()
                 if (drive == null) {
-                    if (!r.hasPositions) status("this iRacing has no Lat and Lon: no session can be recorded")
                     val facts = SessionFacts.of(live.sessionInfo(header).second)
+                    // iRacing's live data has no Lat/Lon (FBBD-496): positions are worked out instead.
+                    positions = if (!r.hasPositions && r.canDeadReckon) DeadReckoning(anchorOf(facts)) else null
+                    when {
+                        positions != null -> status(DeadReckoningStatus)
+                        !r.hasPositions -> status("this iRacing has no Lat and Lon: no session can be recorded")
+                    }
                     val utc0 = System.currentTimeMillis() * MicrosPerMilli - (s.sessionTime * MicrosPerSecond).toLong()
                     drive = begin(facts) { t -> utc0 + (t * MicrosPerSecond).toLong() }
                     sessionNum = num
                 }
                 lastTime = s.sessionTime
-                drive?.sample(s)
+                drive?.sample(positions?.place(s) ?: s)
             }
         } finally {
             end()
@@ -98,11 +106,19 @@ class LiveLoop(
         ended(d, runCatching { d.finish() })
     }
 
-    private companion object {
-        const val RetryMillis = 2_000L
-        const val WaitMillis = 200
-        const val QuietNanos = 10_000_000_000L
-        const val MicrosPerMilli = 1_000L
-        const val MicrosPerSecond = 1_000_000.0
+    companion object {
+        /** Said when positions are worked out: nothing is recorded or coached until a whole lap is driven. */
+        const val DeadReckoningStatus = "positions from speed and heading: recording starts after one whole lap"
+
+        /** Where worked-out positions are placed: the track's own place, or a fixed one without it. */
+        fun anchorOf(facts: SessionFacts) = GeoPoint(facts.trackLatitude ?: DefaultLat, facts.trackLongitude ?: DefaultLon)
+
+        private const val DefaultLat = 45.0
+        private const val DefaultLon = 10.0
+        private const val RetryMillis = 2_000L
+        private const val WaitMillis = 200
+        private const val QuietNanos = 10_000_000_000L
+        private const val MicrosPerMilli = 1_000L
+        private const val MicrosPerSecond = 1_000_000.0
     }
 }
