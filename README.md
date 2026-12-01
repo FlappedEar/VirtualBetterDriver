@@ -5,3 +5,24 @@ Assetto Corsa) and gives BetterDriver's spoken cues, built on BetterDriver's sha
 
 Plan: Confluence "Virtual BetterDriver" (space B). Work is tracked in Jira project FBBD, label
 `VirtualBD`, epic FBBD-488.
+
+## Modules
+
+| Module | Holds |
+| --- | --- |
+| `iracing` | iRacing's irsdk data: .ibt files and live shared memory (Windows, JNA) |
+| `bridge` | iRacing samples as BetterDriver import points and VBO files |
+| `cli` | Command-line tools: live variable list, .ibt to VBO |
+| `betterdriver/` | BetterDriver, as a git submodule; its Kotlin Multiplatform core is built with this build |
+
+## Build
+
+JDK 17 (the toolchain) and 21. Clone with `git clone --recurse-submodules`.
+
+```
+./gradlew test                 # unit tests
+./gradlew :cli:installDist     # cli/build/install/vbd/bin/vbd(.bat)
+```
+
+On the sim PC: `vbd live-vars` while iRacing is on track lists the live variables, and
+`vbd to-vbo <file.ibt>` makes a VBO that BetterDriver imports (Sessions, Import).
