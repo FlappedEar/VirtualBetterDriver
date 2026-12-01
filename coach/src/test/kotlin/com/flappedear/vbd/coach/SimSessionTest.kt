@@ -8,7 +8,10 @@ import com.flappedear.betterdriver.coach.CueSoundStart
 import com.flappedear.betterdriver.coach.Verbosity
 import com.flappedear.betterdriver.coach.savedTrackId
 import com.flappedear.betterdriver.timing.geo.GeoPoint
+import com.flappedear.betterdriver.timing.geo.LocalFrame
+import com.flappedear.betterdriver.timing.geo.Xy
 import com.flappedear.betterdriver.timing.geo.distanceMeters
+import com.flappedear.betterdriver.timing.track.TrackLine
 import com.flappedear.vbd.bridge.IracingSample
 import com.flappedear.vbd.bridge.SimTracks
 import com.flappedear.vbd.iracing.SessionFacts
@@ -116,5 +119,28 @@ class SimSessionTest {
         val line = assertNotNull(session.track).startFinish!!
         val middle = GeoPoint((line.left.lat + line.right.lat) / 2, (line.left.lon + line.right.lon) / 2)
         assertTrue(distanceMeters(middle, GeoPoint(50.0, 19.0)) < 0.01, "the line is at x = 0")
+    }
+
+    @Test
+    fun `a line known from the path moves a saved line that is beside the track, not one close to it`() {
+        val store = SimStore(dir)
+        val facts = SessionFacts.of(OvalLaps.yaml(17))
+        val frame = LocalFrame(GeoPoint(50.0, 19.0))
+        fun lineAt(north: Double) = TrackLine(frame.toGeo(Xy(-15.0, north)), frame.toGeo(Xy(15.0, north)))
+        fun middle() = store.tracks.get(SimTracks.coachId(facts))!!.startFinish!!.let {
+            frame.toXy(GeoPoint((it.left.lat + it.right.lat) / 2, (it.left.lon + it.right.lon) / 2))
+        }
+        // Placed on the pit lane, 20 m beside the track (FBBD-501): no lap crosses it.
+        store.tracks.save(SimTracks.track(facts, lineAt(20.0)))
+        SimSession(store, facts, { 0L }).knownLine(lineAt(0.0))
+        assertTrue(middle().length() < 0.1, "moved to the known line: ${middle()}")
+        // A line a couple of metres off still times every lap: it stays, and so do the coach's distances.
+        SimSession(store, facts, { 0L }).knownLine(lineAt(2.0))
+        assertTrue(middle().length() < 0.1, "kept: ${middle()}")
+        // No saved track: the known line makes it.
+        val other = SessionFacts.of(OvalLaps.yaml(18))
+        val session = SimSession(store, other, { 0L })
+        session.knownLine(lineAt(0.0))
+        assertNotNull(session.track?.startFinish)
     }
 }

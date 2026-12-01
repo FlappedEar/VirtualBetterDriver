@@ -3,6 +3,8 @@ package com.flappedear.vbd.coach
 import com.flappedear.betterdriver.coach.CoachFix
 import com.flappedear.betterdriver.timing.circuits.CircuitList
 import com.flappedear.betterdriver.timing.track.Track
+import com.flappedear.betterdriver.timing.geo.GeoPoint
+import com.flappedear.betterdriver.timing.geo.LocalFrame
 import com.flappedear.betterdriver.timing.track.TrackLine
 import com.flappedear.betterdriver.transfer.foreign.ImportPoint
 import com.flappedear.betterdriver.transfer.foreign.ImportedSession
@@ -52,6 +54,23 @@ class SimSession(
     /** Samples kept so far. */
     val size: Int get() = points.size
 
+    /**
+     * The start/finish line is known exactly (FBBD-501): from the track's worked-out path, where iRacing's
+     * lap distance is zero. The track is made with it, or a saved track whose line is elsewhere (placed
+     * on the pit lane, where no lap crosses it) gets it. Call before the samples it is for.
+     */
+    fun knownLine(line: TrackLine) {
+        val t = track
+        val old = t?.startFinish
+        if (old != null && centre(old).let { LocalFrame(it).toXy(centre(line)).length() } <= LineMovesMeters) return
+        // Deleted first: BetterDriver's TrackStore replaces a track file with File.renameTo, which on
+        // Windows fails while the file exists (the core's CoreFiles.move on the JVM).
+        store.tracks.delete(SimTracks.coachId(facts))
+        track = store.tracks.save(t?.copy(startFinish = line, center = centre(line)) ?: SimTracks.track(facts, line))
+    }
+
+    private fun centre(l: TrackLine) = GeoPoint((l.left.lat + l.right.lat) / 2, (l.left.lon + l.right.lon) / 2)
+
     /** The session clock of the last kept sample, in microseconds. */
     var lastMicros: Long = 0
         private set
@@ -98,7 +117,7 @@ class SimSession(
             // Only right after a crossing seen without a position: the sample before was on track, a
             // moment earlier, near the end of the lap.
             val u = lastUnplaced
-            if (u != null && u.onTrack && s.sessionTime - u.sessionTime < MaxStepSeconds &&
+            if (u != null && u.onTrack && !u.onPitRoad && !s.onPitRoad && s.sessionTime - u.sessionTime < MaxStepSeconds &&
                 u.lapDist - s.lapDist > MinDropMeters && s.lapDist < LineAfterGapMeters
             ) {
                 firstAfterGap = s
@@ -133,6 +152,9 @@ class SimSession(
 
     private companion object {
         const val LineAfterGapMeters = 100.0
+
+        /** A saved line further than this from the known one is moved: a car on the track would miss it. */
+        const val LineMovesMeters = SimTracks.HalfLineMeters / 2
         const val SyntheticLapMeters = 1_000_000.0
         const val MaxStepSeconds = 0.5
         const val MinDropMeters = 200.0
