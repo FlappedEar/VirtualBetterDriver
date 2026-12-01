@@ -30,14 +30,14 @@ import javax.swing.Timer
 import javax.swing.text.View
 import kotlin.math.roundToInt
 
-private val ground = Color(0x15191D)
-private val surface = Color(0x21272C)
-private val ink = Color(0xF5F5EF)
-private val muted = Color(0xA8B1B6)
-private val amber = Color(0xF4B75C)
-private val mint = Color(0x84D7BA)
-private val coral = Color(0xE99481)
-private val rule = Color(0x394147)
+internal val ground = Color(0x15191D)
+internal val surface = Color(0x21272C)
+internal val ink = Color(0xF5F5EF)
+internal val muted = Color(0xA8B1B6)
+internal val amber = Color(0xF4B75C)
+internal val mint = Color(0x84D7BA)
+internal val coral = Color(0xE99481)
+internal val rule = Color(0x394147)
 
 internal fun lapTime(micros: Long?): String {
     if (micros == null || micros < 0) return "–:––.–––"
@@ -45,18 +45,18 @@ internal fun lapTime(micros: Long?): String {
     return "%d:%02d.%03d".format(Locale.ROOT, ms / 60000, ms / 1000 % 60, ms % 1000)
 }
 
-private fun label(text: String, size: Int, color: Color = ink, bold: Boolean = false) = JLabel(text).apply {
+internal fun label(text: String, size: Int, color: Color = ink, bold: Boolean = false) = JLabel(text).apply {
     putClientProperty("html.disable", true)
     font = Font(Font.SANS_SERIF, if (bold) Font.BOLD else Font.PLAIN, size)
     foreground = color
 }
 
-private fun digits(text: String, size: Int, color: Color = ink) = label(text, size, color).apply {
+internal fun digits(text: String, size: Int, color: Color = ink) = label(text, size, color).apply {
     font = Font(Font.MONOSPACED, Font.BOLD, size)
 }
 
-private fun panel(layout: java.awt.LayoutManager) = JPanel(layout).apply { isOpaque = false }
-private fun pad(y: Int, x: Int) = BorderFactory.createEmptyBorder(y, x, y, x)
+internal fun panel(layout: java.awt.LayoutManager) = JPanel(layout).apply { isOpaque = false }
+internal fun pad(y: Int, x: Int) = BorderFactory.createEmptyBorder(y, x, y, x)
 
 private enum class Symbol { BRAND, SOUND, MUTED, PIN, EXPAND, SHRINK }
 

@@ -207,7 +207,7 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
         )
         return made.fold(
         onSuccess = { s ->
-            s?.let { "Zapisano sesję: ${it.detection.placeName ?: "bez toru"}" } ?: "Sesja za krótka, nie zapisano"
+            s?.let { "Zapisano sesję: ${it.detection.placeName ?: "bez toru"} · analiza w zakładce Analiza" } ?: "Sesja za krótka, nie zapisano"
         },
         onFailure = { "Nie zapisano: ${it.message}" },
         )

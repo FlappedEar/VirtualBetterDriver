@@ -5,6 +5,8 @@ import com.flappedear.betterdriver.coach.CoachSettings
 import com.flappedear.betterdriver.coach.CoachStatus
 import com.flappedear.betterdriver.coach.Verbosity
 import com.flappedear.betterdriver.coach.savedTrackId
+import com.flappedear.vbd.coach.SessionExport
+import com.flappedear.vbd.coach.SessionReports
 import com.flappedear.vbd.coach.SimStore
 import com.flappedear.vbd.coach.voice.JavaSoundPlayer
 import com.flappedear.vbd.coach.voice.SapiRenderer
@@ -37,6 +39,7 @@ import javax.swing.JComponent
 import javax.swing.JFileChooser
 import javax.swing.JFrame
 import javax.swing.JLabel
+import javax.swing.JOptionPane
 import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.JSpinner
@@ -87,6 +90,17 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
     private val sideNav: JComponent
     private val voiceNote = Look.label(" ", 12f, color = Look.Muted)
     private val sessions = DefaultTableModel(arrayOf("Data", "Tor", "Czas trwania", "Sesja"), 0)
+    private val analysis = AnalysisPanel(::export)
+    private val navButtons = mutableMapOf<String, JToggleButton>()
+    private lateinit var showPage: (String) -> Unit
+
+    /** The session the analysis shows or is working out, so a newer request wins (FBBD-506). */
+    @Volatile
+    private var analysing: String? = null
+
+    /** A drive just ended: its session is analysed as soon as the list has it. */
+    @Volatile
+    private var analyseNewest = false
 
     init {
         defaultCloseOperation = DISPOSE_ON_CLOSE
@@ -97,7 +111,12 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
             background = Look.Ground
             add(drive, "drive")
             add(sessionsPage(), "sessions")
+            add(analysis, "analysis")
             add(coachPage(), "coach")
+        }
+        showPage = { key ->
+            navButtons[key]?.isSelected = true
+            cards.show(pages, key)
         }
         sideNav = nav { cards.show(pages, it) }
         add(sideNav, BorderLayout.WEST)
@@ -130,7 +149,7 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
         panel.add(Look.label("<html>Virtual<br>BetterDriver</html>", 17f, Font.BOLD, Look.Accent))
         panel.add(Box.createVerticalStrut(24))
         val group = javax.swing.ButtonGroup()
-        listOf("drive" to "Jazda", "sessions" to "Sesje", "coach" to "Coach").forEachIndexed { i, (key, name) ->
+        listOf("drive" to "Jazda", "sessions" to "Sesje", "analysis" to "Analiza", "coach" to "Coach").forEachIndexed { i, (key, name) ->
             val b = JToggleButton(name).apply {
                 isSelected = i == 0
                 horizontalAlignment = SwingConstants.LEFT
@@ -140,6 +159,7 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
                 addActionListener { show(key) }
             }
             group.add(b)
+            navButtons[key] = b
             panel.add(b)
             panel.add(Box.createVerticalStrut(4))
         }
@@ -255,6 +275,26 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
                 engine.replay(f.toPath(), coached = true) { t -> SwingUtilities.invokeLater { note.text = t } }
             }
         }
+        fun selected(): Pair<String, String?>? {
+            val row = table.selectedRow.takeIf { it >= 0 } ?: return null.also { note.text = "Najpierw wybierz sesję z listy" }
+            val m = table.convertRowIndexToModel(row)
+            return sessions.getValueAt(m, 3) as String to (sessions.getValueAt(m, 1) as String).takeIf { it != "bez toru" }
+        }
+        val analyse = JButton("Analiza").apply {
+            putClientProperty("JButton.buttonType", "default")
+            toolTipText = "Co poszło dobrze, co źle, na czym się skupić i co dały wskazówki coacha"
+            addActionListener { selected()?.let { openAnalysis(it.first) } }
+        }
+        val exportVbo = JButton("Eksportuj VBO").apply {
+            toolTipText = "Zapisz sesję jako plik VBO do importu w BetterDriverze (Sesje › Importuj)"
+            addActionListener { selected()?.let { export(it.first, it.second) } }
+        }
+        table.addMouseListener(object : java.awt.event.MouseAdapter() {
+            override fun mouseClicked(e: java.awt.event.MouseEvent) {
+                if (e.clickCount == 2) selected()?.let { openAnalysis(it.first) }
+            }
+        })
+        exportNote = note
         val folder = JButton("Otwórz folder danych").apply {
             addActionListener { runCatching { Desktop.getDesktop().open(engine.store.dir.apply { mkdirs() }) } }
         }
@@ -263,6 +303,8 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
             add(folder)
             add(replay)
             add(import)
+            add(exportVbo)
+            add(analyse)
         }
         val body = JPanel(BorderLayout(0, 10)).apply {
             isOpaque = false
@@ -270,6 +312,58 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
             add(note, BorderLayout.SOUTH)
         }
         return page("Sesje", buttons, body)
+    }
+
+    private var exportNote: JLabel? = null
+
+    /** Opens the analysis page on session [id], worked out in the background (FBBD-506). */
+    private fun openAnalysis(id: String) {
+        showPage("analysis")
+        analyse(id)
+    }
+
+    private fun analyse(id: String) {
+        if (analysing == id) return
+        analysing = id
+        analysis.message("Analizuję sesję…")
+        Thread {
+            val made = runCatching { SessionReports.of(engine.store, id) }
+            SwingUtilities.invokeLater {
+                if (analysing != id) return@invokeLater
+                made.onSuccess(analysis::show).onFailure {
+                    engine.log.error("analysis of $id", it)
+                    analysing = null
+                    analysis.message("Nie udało się przeanalizować sesji: ${it.message}")
+                }
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    /** Saves session [id] as a VBO file where the driver picks, for BetterDriver's import (FBBD-506). */
+    private fun export(id: String, track: String?) {
+        val docs = java.io.File(System.getProperty("user.home"), "Documents")
+        val chooser = JFileChooser(docs.takeIf { it.isDirectory }).apply {
+            dialogTitle = "Eksportuj sesję do VBO"
+            fileFilter = FileNameExtensionFilter("Plik VBO (.vbo)", "vbo")
+            selectedFile = java.io.File(currentDirectory, SessionExport.fileName(track, id))
+        }
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return
+        val chosen = chooser.selectedFile
+        val out = if (chosen.name.endsWith(".vbo", ignoreCase = true)) chosen else java.io.File(chosen.path + ".vbo")
+        exportNote?.text = "Eksportuję ${out.name}…"
+        Thread {
+            val text = runCatching { SessionExport.vbo(engine.store, id, out) }.fold(
+                onSuccess = { "Zapisano ${out.path} (${it.rows} wierszy). W BetterDriverze: Sesje › Importuj." },
+                onFailure = {
+                    engine.log.error("vbo export of $id", it)
+                    "Nie udało się wyeksportować: ${it.message}"
+                },
+            )
+            SwingUtilities.invokeLater {
+                exportNote?.text = text
+                if (exportNote?.isShowing != true) JOptionPane.showMessageDialog(this, text, "Eksport VBO", JOptionPane.PLAIN_MESSAGE)
+            }
+        }.apply { isDaemon = true }.start()
     }
 
     private fun coachPage(): JComponent {
@@ -365,6 +459,11 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
             SwingUtilities.invokeLater {
                 sessions.rowCount = 0
                 rows.forEach(sessions::addRow)
+                // The drive that just ended is the newest session: its analysis is ready on the Analiza page.
+                if (analyseNewest) {
+                    analyseNewest = false
+                    rows.firstOrNull()?.let { analyse(it[3] as String) }
+                }
             }
         }.apply { isDaemon = true }.start()
     }
@@ -379,7 +478,10 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
 
     override fun driveStarted(track: String, car: String, replay: Boolean) = ui { drive.start(track, car, replay) }
 
-    override fun driveEnded(text: String) = ui { drive.finish(text) }
+    override fun driveEnded(text: String) {
+        analyseNewest = text.startsWith("Zapisano")
+        ui { drive.finish(text) }
+    }
 
     override fun lap(number: Int, lapMicros: Long, bestMicros: Long) = ui { drive.lap(lapMicros, bestMicros) }
 

@@ -1,0 +1,105 @@
+package com.flappedear.vbd.coach
+
+import com.flappedear.betterdriver.analysis.focus.FocusChange
+import com.flappedear.betterdriver.analysis.focus.FocusMetric
+import com.flappedear.betterdriver.coach.CoachLanguage
+import com.flappedear.betterdriver.coach.CoachSettings
+import com.flappedear.betterdriver.coach.CoachVoiceOut
+import com.flappedear.betterdriver.coach.CueSound
+import com.flappedear.betterdriver.coach.CueSoundStart
+import com.flappedear.betterdriver.coach.Verbosity
+import com.flappedear.betterdriver.recorder.Confidence
+import com.flappedear.betterdriver.transfer.foreign.SessionImport
+import com.flappedear.betterdriver.timing.circuits.CircuitList
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** FBBD-506: the post-session analysis and the VBO export of a kept sim session. */
+class SessionReportTest {
+    @TempDir
+    lateinit var dir: File
+
+    private object Silent : CoachVoiceOut {
+        override val speaking = false
+
+        override fun say(text: String, sound: CueSound): Boolean {
+            sound.started(CueSoundStart(0, "clip", "headset", "test"))
+            sound.ended(0, "done")
+            return true
+        }
+    }
+
+    private fun drive(store: SimStore, laps: Int, day: Int, cornerMs: Double = 20.0, voice: CoachVoiceOut? = null): Pair<String, Drive> {
+        var d: Drive? = null
+        val drive = IbtReplay.replay(OvalLaps.ibt(laps, startDate = 1_764_582_000L + day * 86_400L, cornerMs = cornerMs), speed = 0.0) { facts, utc ->
+            Drive(
+                store, facts, utc, CoachSettings(verbosity = Verbosity.Full, language = CoachLanguage.Polish), voice,
+                "clip", "test", realTime = false,
+            ).also { d = it }
+        }
+        return assertNotNull(drive.finish()).id to assertNotNull(d)
+    }
+
+    @Test
+    fun `a session's laps, best lap and what went well come from BetterDriver's analysis`() {
+        val store = SimStore(dir)
+        drive(store, laps = 4, day = 0, cornerMs = 18.0)
+        val (id, _) = drive(store, laps = 5, day = 1, voice = Silent)
+        val report = SessionReports.of(store, id).report
+        assertNull(report.note, "a session with laps is analysed")
+        assertTrue(report.laps.size >= 4, "laps: ${report.laps}")
+        assertNotNull(report.bestLapSeconds)
+        assertEquals(1, report.laps.count { it.fastest })
+        assertTrue(report.good.any { it.startsWith("Najlepsze okrążenie") }, "good: ${report.good}")
+        // Quicker corners than the day before (20 m/s against 18): said as better than the session before.
+        assertTrue(report.good.any { "szybciej niż w poprzedniej sesji" in it }, "good: ${report.good}")
+        assertTrue(report.cueSummary.isNotBlank())
+    }
+
+    @Test
+    fun `the coach's cues of a live drive are read from its log`() {
+        val log = File(dir, "sim-20261201-120000.log")
+        log.writeText("100\tcue\tseq=1 kind=Brake text=Zakręt 1\n200\tproblem\tlate seq=2\n300\tsession\tS1\n")
+        File(dir, "sim-20261201-110000.log").writeText("100\tcue\tseq=1\n300\tsession\tS0\n")
+        val events = SessionReports.coachEvents(dir, "S1")
+        assertEquals(listOf("cue", "problem"), events.map { it.kind })
+        assertEquals("seq=1 kind=Brake text=Zakręt 1", events.first().text)
+        assertEquals(emptyList(), SessionReports.coachEvents(dir, "S9"))
+    }
+
+    @Test
+    fun `focus changes and segment names in Polish`() {
+        assertEquals("Hamuj później (o ok. 12 m)", SessionReports.changeText(FocusChange(FocusMetric.BrakingPoint, 100.0, 112.0, "m")))
+        assertEquals(
+            "Więcej prędkości w szczycie",
+            SessionReports.changeText(FocusChange(FocusMetric.MinimumSpeed, 80.0, 84.0, "km/h", confidence = Confidence.MEDIUM)),
+        )
+        assertEquals("Zakręt 3", SessionReports.polishName("Corner 3"))
+        assertEquals("Zakręty 2–3", SessionReports.polishName("Corners 2–3"))
+        assertEquals("Prosta 1", SessionReports.polishName("Straight 1"))
+    }
+
+    @Test
+    fun `an exported VBO file is a session BetterDriver imports again, with its laps`() {
+        val store = SimStore(dir)
+        val (id, _) = drive(store, laps = 4, day = 0)
+        val out = File(dir, SessionExport.fileName("Test Oval: Full", id))
+        assertTrue(out.name.endsWith(".vbo") && ':' !in out.name, out.name)
+        val written = SessionExport.vbo(store, id, out)
+        assertTrue(written.rows > 100, "rows: ${written.rows}")
+        val other = SimStore(File(dir, "phone"))
+        other.stagingDir.mkdirs()
+        val again = out.inputStream().use {
+            SessionImport(other.sessions, other.stagingDir).import(it, out.name, store.tracks.all(), CircuitList.Empty)
+        }
+        val before = SessionReports.of(store, id).report
+        val after = SessionReports.of(other.also { s -> store.tracks.all().forEach { t -> s.tracks.save(t) } }, again.id).report
+        assertEquals(before.laps.size, after.laps.size)
+        assertEquals(before.bestLapSeconds!!, after.bestLapSeconds!!, 0.05)
+    }
+}
