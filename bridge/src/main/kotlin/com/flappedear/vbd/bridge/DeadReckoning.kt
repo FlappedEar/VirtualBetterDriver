@@ -129,7 +129,10 @@ class DeadReckoning(
 
         val ref = refDists
         if (ref == null) {
-            if (crossed) {
+            // The reference is a lap of the track (FBBD-507): one that starts on the pit lane, or goes
+            // through it, has the line beside the track, where no later lap crosses it.
+            if (recording && (s.onPitRoad || p.onPitRoad)) recording = false
+            if (crossed && !s.onPitRoad && !p.onPitRoad) {
                 if (recording) closeReference(s, theta) else startRecording(s, theta)
             } else if (recording && s.lapDist > lapDists.last()) {
                 // Lap distance only grows along a lap; a sample that goes back is noise, left out.
