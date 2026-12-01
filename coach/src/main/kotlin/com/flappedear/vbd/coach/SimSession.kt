@@ -78,7 +78,10 @@ class SimSession(
     fun sample(s: IracingSample) {
         val raw = previousRaw
         previousRaw = s
-        if (!s.onTrack || !s.hasPosition || !s.sessionTime.isFinite()) {
+        // The pit lane is a break, as off track (FBBD-507): a lap out of the pits or back into them (a
+        // reset to the box from the wheel) has a gap in it, so BetterDriver never takes it as a best lap
+        // or a reference, and the coach learns nothing from it.
+        if (!s.onTrack || s.onPitRoad || !s.hasPosition || !s.sessionTime.isFinite()) {
             lastUnplaced = s
             if (!inGap) segment++
             inGap = true

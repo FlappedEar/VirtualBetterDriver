@@ -46,6 +46,10 @@ class DeadReckoningTest {
         yawNoise: Double = 0.0,
         pitAt: Double = Double.NaN,
         jumpAt: Double = Double.NaN,
+        /** Seconds on the pit lane, still on track (the line is crossed there out of the pits). */
+        pitLane: ClosedFloatingPointRange<Double>? = null,
+        /** When a reset puts the car 20 m past the line, mid-lap. */
+        resetToLineAt: Double = Double.NaN,
     ): List<IracingSample> {
         val random = Random(7)
         val speed = 40.0
@@ -53,14 +57,20 @@ class DeadReckoningTest {
         return (0 until (laps * length / speed / dt).toInt()).map { n ->
             val t = n * dt
             // A reset puts the car 500 m further on, without driving there.
-            val dist = 300 + speed * t + if (jumpAt.isFinite() && t > jumpAt) 500.0 else 0.0
+            val raw = 300 + speed * t + if (jumpAt.isFinite() && t > jumpAt) 500.0 else 0.0
+            val dist = if (resetToLineAt.isFinite() && t > resetToLineAt) {
+                raw - (300 + speed * resetToLineAt) % length + 20
+            } else {
+                raw
+            }
             val (xy, heading) = pointAt(dist)
             val g = frame.toGeo(xy)
             val inPit = pitAt.isFinite() && t in pitAt..pitAt + 20
             IracingSample(
                 sessionTime = t, lat = g.lat, lon = g.lon, alt = 0.0, speedMs = speed, throttle = 1.0,
                 brake = 0.0, steeringRad = 0.0, rpm = 9000.0, gear = 5.0, lap = 1.0 + (dist / length).toInt(),
-                lapDist = dist % length, longAccel = 0.0, latAccel = 0.0, onTrack = !inPit, onPitRoad = inPit,
+                lapDist = dist % length, longAccel = 0.0, latAccel = 0.0, onTrack = !inPit,
+                onPitRoad = inPit || pitLane?.contains(t) == true,
                 yaw = heading + (random.nextDouble() * 2 - 1) * yawNoise, velocityX = speed, velocityY = 0.0,
             )
         }
@@ -155,5 +165,29 @@ class DeadReckoningTest {
         val across = (left - right) * (1.0 / (left - right).length())
         assertTrue(abs(way.x * across.x + way.y * across.y) < 0.05, "across the way: $across vs $way")
         assertTrue(way.x * across.y - way.y * across.x > 0.95, "left is to the left: $across vs $way")
+    }
+
+    @Test
+    fun `a lap that starts on the pit lane is not the reference`() {
+        // The first crossing of the line, (length - 300) / 40 s in, is on the pit lane.
+        val first = (length - 300) / 40
+        val pitLane = first - 2..first + 2
+        val two = DeadReckoning(anchor)
+        drive(2, pitLane = pitLane).forEach { two.place(it) }
+        assertFalse(two.ready, "the lap from the pit lane is left out")
+        val three = DeadReckoning(anchor)
+        drive(3, pitLane = pitLane).forEach { three.place(it) }
+        assertTrue(three.ready, "the next whole lap on the track is the reference")
+    }
+
+    @Test
+    fun `a reset to just past the line mid-lap does not end the reference lap`() {
+        var kept: TrackPath? = null
+        val dr = DeadReckoning(anchor, onPath = { kept = it })
+        // 30 s (1200 m) into the lap after the first crossing, the car is put 20 m past the line.
+        val first = (length - 300) / 40
+        drive(4, resetToLineAt = first + 30).forEach { dr.place(it) }
+        val path = assertNotNull(kept, "a whole lap later made the path")
+        assertTrue(path.dists.last() > length - 50, "a whole lap: ${path.dists.last()} of $length m")
     }
 }

@@ -84,6 +84,9 @@ class DeadReckoning(
     private var refPoints: List<Xy> = known?.points ?: emptyList()
     private var onReference = false
 
+    /** The longest lap distance seen: about the lap's length once the car has been round. */
+    private var longestLapDist = 0.0
+
     /** True once a reference lap is known and positions are given. */
     val ready: Boolean get() = refDists != null
 
@@ -120,7 +123,11 @@ class DeadReckoning(
         p!!
         val step = (p.speedMs + s.speedMs) / 2 * dt
         at += Xy(cos(theta), sin(theta)) * step
-        val crossed = p.lapDist.isFinite() && p.lapDist - s.lapDist > MinDropMeters && s.lapDist < MaxPastLineMeters
+        val dropped = p.lapDist.isFinite() && p.lapDist - s.lapDist > MinDropMeters && s.lapDist < MaxPastLineMeters
+        // Driven over the line, from the lap's end, not put near it mid-lap by a reset (FBBD-507: at the
+        // Hungaroring a reset half way round closed the reference lap, a half lap bent into a loop).
+        val crossed = dropped && longestLapDist - p.lapDist + s.lapDist <= step + MaxJumpMeters
+        longestLapDist = maxOf(longestLapDist, s.lapDist)
         // The lap distance moved far more than the car drove: a reset or a tow, not driving (FBBD-497).
         if (!crossed && p.lapDist.isFinite() && abs(s.lapDist - p.lapDist - step) > MaxJumpMeters) {
             breakOff()
@@ -129,7 +136,10 @@ class DeadReckoning(
 
         val ref = refDists
         if (ref == null) {
-            if (crossed) {
+            // The reference is a lap of the track (FBBD-507): one that starts on the pit lane, or goes
+            // through it, has the line beside the track, where no later lap crosses it.
+            if (recording && (s.onPitRoad || p.onPitRoad)) recording = false
+            if (crossed && !s.onPitRoad && !p.onPitRoad) {
                 if (recording) closeReference(s, theta) else startRecording(s, theta)
             } else if (recording && s.lapDist > lapDists.last()) {
                 // Lap distance only grows along a lap; a sample that goes back is noise, left out.
