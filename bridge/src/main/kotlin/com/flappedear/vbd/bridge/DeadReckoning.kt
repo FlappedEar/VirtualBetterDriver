@@ -1,0 +1,178 @@
+package com.flappedear.vbd.bridge
+
+import com.flappedear.betterdriver.timing.geo.GeoPoint
+import com.flappedear.betterdriver.timing.geo.LocalFrame
+import com.flappedear.betterdriver.timing.geo.Xy
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Positions for iRacing's live data, which has no Lat/Lon (FBBD-496, found on the sim PC: only the
+ * .ibt files on disk have them). The car's path is worked out from its speed and heading ([Heading])
+ * in metres around [anchor] (the track's own place from the session info), so BetterDriver's timing
+ * and coach get positions as from a GNSS receiver.
+ *
+ * Integration drifts, so no position is given until the car has driven one whole lap without a break:
+ * that lap, its end pulled onto its start, becomes the reference path by lap distance. From then on the
+ * integrated position is drawn gently towards the reference at the same lap distance, so laps line
+ * up with each other and cross the same start/finish line; after a break (pits, off track) the car is
+ * put back on the reference at its lap distance.
+ *
+ * The positions are true to the track's shape, not to its real place: they are turned against the
+ * real map by however iRacing's yaw is measured. One track always gets the same turn, so its sessions
+ * compare with each other.
+ */
+class DeadReckoning(anchor: GeoPoint, private val heading: Heading = Heading.Default) {
+    /** How the direction of travel is worked out from iRacing's yaw and velocity, angles anticlockwise from east. */
+    enum class Heading {
+        /** Yaw anticlockwise, velocity Y to the car's left (a right-handed frame, z up). */
+        YawLeft,
+
+        /** The mirror image: yaw clockwise, velocity Y to the right. */
+        YawRight,
+
+        /** Yaw anticlockwise, velocity Y to the right. */
+        YawLeftVelocityRight,
+
+        /** Yaw clockwise, velocity Y to the left. */
+        YawRightVelocityLeft,
+        ;
+
+        /** The direction of travel of [s], or NaN. Slip is left out at walking pace, where it is noise. */
+        fun of(s: IracingSample): Double {
+            val slip = if (s.velocityX.isFinite() && s.velocityY.isFinite() && abs(s.velocityX) > MinSlipSpeed) {
+                atan2(s.velocityY, s.velocityX)
+            } else {
+                0.0
+            }
+            return when (this) {
+                YawLeft -> s.yaw + slip
+                YawRight -> -s.yaw - slip
+                YawLeftVelocityRight -> s.yaw - slip
+                YawRightVelocityLeft -> -s.yaw + slip
+            }
+        }
+
+        companion object {
+            // To be confirmed against an .ibt file with `vbd check-positions` (FBBD-496).
+            val Default = YawLeft
+        }
+    }
+
+    private val frame = LocalFrame(anchor)
+    private var at = Xy(0.0, 0.0)
+    private var previous: IracingSample? = null
+
+    /** The lap being recorded towards the reference: lap distance, position. */
+    private var lapDists = ArrayList<Double>()
+    private var lapPoints = ArrayList<Xy>()
+    private var recording = false
+
+    private var refDists: DoubleArray? = null
+    private var refPoints: List<Xy> = emptyList()
+    private var onReference = false
+
+    /** True once a reference lap is known and positions are given. */
+    val ready: Boolean get() = refDists != null
+
+    /** [s] with its worked-out position in lat/lon, or none (NaN) while there is none to give. */
+    fun place(s: IracingSample): IracingSample {
+        val p = previous
+        previous = s
+        val dt = if (p != null) s.sessionTime - p.sessionTime else Double.NaN
+        val theta = heading.of(s)
+        val usable = s.onTrack && s.sessionTime.isFinite() && s.speedMs.isFinite() && theta.isFinite() &&
+            s.lapDist.isFinite() && p != null && p.onTrack && dt > 0 && dt < MaxGapSeconds
+        if (!usable) {
+            breakOff()
+            return s.withoutPosition()
+        }
+        p!!
+        val step = (p.speedMs + s.speedMs) / 2 * dt
+        at += Xy(cos(theta), sin(theta)) * step
+        val crossed = p.lapDist.isFinite() && p.lapDist - s.lapDist > MinDropMeters && s.lapDist < MaxPastLineMeters
+
+        val ref = refDists
+        if (ref == null) {
+            if (crossed) {
+                if (recording) closeReference(s, theta) else startRecording(s, theta)
+            } else if (recording && s.lapDist > lapDists.last()) {
+                // Lap distance only grows along a lap; a sample that goes back is noise, left out.
+                lapDists += s.lapDist
+                lapPoints += at
+            }
+            return if (refDists != null) s.at(at) else s.withoutPosition()
+        }
+        if (!onReference) {
+            at = reference(s.lapDist)
+            onReference = true
+        } else {
+            val k = (dt / PullSeconds).coerceAtMost(1.0)
+            at += (reference(s.lapDist) - at) * k
+        }
+        return s.at(at)
+    }
+
+    private fun startRecording(s: IracingSample, theta: Double) {
+        recording = true
+        lapDists = arrayListOf(0.0)
+        lapPoints = arrayListOf(lineFrom(s, theta))
+        lapDists += s.lapDist
+        lapPoints += at
+    }
+
+    /** The lap is whole: its end is pulled onto its start, spread along the lap by distance. */
+    private fun closeReference(s: IracingSample, theta: Double) {
+        val length = lapDists.last()
+        val end = lineFrom(s, theta)
+        val gap = end - lapPoints.first()
+        if (length < MinDropMeters) {
+            startRecording(s, theta)
+            return
+        }
+        refDists = lapDists.toDoubleArray()
+        refPoints = lapPoints.mapIndexed { i, xy -> xy - gap * (lapDists[i] / length) }
+        recording = false
+        // The car is on the next lap: put it on the reference now.
+        at = reference(s.lapDist)
+        onReference = true
+    }
+
+    /** Where the start/finish line is, from [s] just past it: its lap distance back along [theta]. */
+    private fun lineFrom(s: IracingSample, theta: Double) = at - Xy(cos(theta), sin(theta)) * s.lapDist
+
+    /** The reference position at [lapDist], between the two nearest recorded points. */
+    private fun reference(lapDist: Double): Xy {
+        val d = refDists!!
+        val i = d.binarySearch(lapDist).let { if (it >= 0) it else -it - 1 }
+        if (i <= 0) return refPoints.first()
+        if (i >= d.size) return refPoints.last()
+        val span = d[i] - d[i - 1]
+        val f = if (span > 0) (lapDist - d[i - 1]) / span else 0.0
+        return refPoints[i - 1] + (refPoints[i] - refPoints[i - 1]) * f
+    }
+
+    private fun breakOff() {
+        recording = false
+        onReference = false
+    }
+
+    private fun IracingSample.at(xy: Xy): IracingSample {
+        val g = frame.toGeo(xy)
+        return copy(lat = g.lat, lon = g.lon)
+    }
+
+    private fun IracingSample.withoutPosition() = copy(lat = Double.NaN, lon = Double.NaN)
+
+    private companion object {
+        const val MinSlipSpeed = 2.0
+        const val MaxGapSeconds = 0.5
+        const val MinDropMeters = 200.0
+        const val MaxPastLineMeters = 100.0
+
+        /** How quickly the position is drawn to the reference: about this many seconds to close a gap. */
+        const val PullSeconds = 4.0
+    }
+}

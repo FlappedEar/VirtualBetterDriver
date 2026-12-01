@@ -24,6 +24,11 @@ data class IracingSample(
     val latAccel: Double,
     val onTrack: Boolean,
     val onPitRoad: Boolean,
+    /** Heading in the track's frame, rad (FBBD-496: live positions are worked out from it). */
+    val yaw: Double = Double.NaN,
+    /** Velocity along and across the car, m/s. */
+    val velocityX: Double = Double.NaN,
+    val velocityY: Double = Double.NaN,
 ) {
     /** A usable position: both values present and not 0, 0 (no position yet). */
     val hasPosition: Boolean get() = lat.isFinite() && lon.isFinite() && !(lat == 0.0 && lon == 0.0)
@@ -47,9 +52,15 @@ class IracingSampleReader(variables: Variables) {
     private val latAccel = variables["LatAccel"]
     private val isOnTrack = variables["IsOnTrack"]
     private val onPitRoad = variables["OnPitRoad"]
+    private val yaw = variables["Yaw"]
+    private val velocityX = variables["VelocityX"]
+    private val velocityY = variables["VelocityY"]
 
     /** The data has positions to make a session from. */
     val hasPositions: Boolean = lat != null && lon != null
+
+    /** Positions can be worked out instead ([DeadReckoning]): iRacing's live data has no Lat/Lon. */
+    val canDeadReckon: Boolean = yaw != null && speed != null && lapDist != null && sessionTime != null
 
     fun read(row: Row) = IracingSample(
         sessionTime = row.doubleOrNaN(sessionTime),
@@ -69,5 +80,8 @@ class IracingSampleReader(variables: Variables) {
         // Without the flag (an old file), every row counts as driving.
         onTrack = isOnTrack == null || row.double(isOnTrack) != 0.0,
         onPitRoad = onPitRoad != null && row.double(onPitRoad) != 0.0,
+        yaw = row.doubleOrNaN(yaw),
+        velocityX = row.doubleOrNaN(velocityX),
+        velocityY = row.doubleOrNaN(velocityY),
     )
 }

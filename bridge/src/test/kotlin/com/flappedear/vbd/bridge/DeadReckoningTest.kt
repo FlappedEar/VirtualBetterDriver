@@ -1,0 +1,99 @@
+package com.flappedear.vbd.bridge
+
+import com.flappedear.betterdriver.timing.geo.GeoPoint
+import com.flappedear.betterdriver.timing.geo.LocalFrame
+import com.flappedear.betterdriver.timing.geo.Xy
+import org.junit.jupiter.api.Test
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class DeadReckoningTest {
+    private val anchor = GeoPoint(52.07, -1.016)
+    private val frame = LocalFrame(anchor)
+
+    /** A lopsided loop (no mirror symmetry), as points every metre or so. */
+    private val shape: List<Xy> = (0 until 4000).map { i ->
+        val t = 2 * PI * i / 4000
+        val r = 600 * (1 + 0.25 * cos(2 * t) + 0.15 * sin(3 * t))
+        Xy(r * cos(t), r * sin(t))
+    }
+    private val dists: DoubleArray = DoubleArray(shape.size + 1).also { d ->
+        for (i in 1..shape.size) d[i] = d[i - 1] + (shape[i % shape.size] - shape[i - 1]).length()
+    }
+    private val length = dists.last()
+
+    private fun pointAt(dist: Double): Pair<Xy, Double> {
+        val d = dist % length
+        val i = dists.binarySearch(d).let { if (it >= 0) it else -it - 2 }.coerceIn(0, shape.size - 1)
+        val a = shape[i]
+        val b = shape[(i + 1) % shape.size]
+        val f = (d - dists[i]) / (dists[i + 1] - dists[i])
+        return a + (b - a) * f to atan2(b.y - a.y, b.x - a.x)
+    }
+
+    /** [laps] laps at 40 m/s and 60 Hz; yaw anticlockwise from east, as [DeadReckoning.Heading.YawLeft] reads it. */
+    private fun drive(laps: Int, yawNoise: Double = 0.0, pitAt: Double = Double.NaN): List<IracingSample> {
+        val random = Random(7)
+        val speed = 40.0
+        val dt = 1.0 / 60
+        return (0 until (laps * length / speed / dt).toInt()).map { n ->
+            val t = n * dt
+            val dist = 300 + speed * t
+            val (xy, heading) = pointAt(dist)
+            val g = frame.toGeo(xy)
+            val inPit = pitAt.isFinite() && t in pitAt..pitAt + 20
+            IracingSample(
+                sessionTime = t, lat = g.lat, lon = g.lon, alt = 0.0, speedMs = speed, throttle = 1.0,
+                brake = 0.0, steeringRad = 0.0, rpm = 9000.0, gear = 5.0, lap = 1.0 + (dist / length).toInt(),
+                lapDist = dist % length, longAccel = 0.0, latAccel = 0.0, onTrack = !inPit, onPitRoad = inPit,
+                yaw = heading + (random.nextDouble() * 2 - 1) * yawNoise, velocityX = speed, velocityY = 0.0,
+            )
+        }
+    }
+
+    @Test
+    fun `no positions until a whole lap is driven, then positions on every sample`() {
+        val dr = DeadReckoning(anchor)
+        val placed = drive(3).map(dr::place)
+        val firstLap = placed.takeWhile { !it.hasPosition }
+        assertTrue(firstLap.last().sessionTime > (length - 300) / 40, "the out-lap and the first whole lap give none")
+        assertTrue(placed.drop(firstLap.size).all { it.hasPosition })
+    }
+
+    @Test
+    fun `the right reading of yaw follows the track, the mirrored one does not`() {
+        val results = PositionCheck.run(drive(4).asSequence(), anchor).associateBy { it.heading }
+        assertTrue(results.getValue(DeadReckoning.Heading.YawLeft).rmsMeters < 2.0, "$results")
+        assertTrue(results.getValue(DeadReckoning.Heading.YawRight).rmsMeters > 50.0, "$results")
+        assertEquals(DeadReckoning.Heading.YawLeft, PositionCheck.run(drive(4).asSequence(), anchor).first().heading)
+    }
+
+    @Test
+    fun `noise in the yaw stays close to the track`() {
+        val result = PositionCheck.run(drive(4, yawNoise = Math.toRadians(1.0)).asSequence(), anchor)
+            .single { it.heading == DeadReckoning.Heading.YawLeft }
+        assertTrue(result.rmsMeters < 10.0, "$result")
+    }
+
+    @Test
+    fun `after a stop in the pits the car is put back on the lap`() {
+        val dr = DeadReckoning(anchor)
+        val samples = drive(5, pitAt = 3.2 * length / 40)
+        val placed = samples.map(dr::place)
+        val inPit = placed.filter { !it.onTrack }
+        assertTrue(inPit.isNotEmpty() && inPit.none { it.hasPosition })
+        val after = placed.last()
+        assertTrue(after.hasPosition)
+        // The same turn as before the stop: the last point lies on the reference path drawn before it.
+        val before = placed.filter { it.hasPosition && it.sessionTime < 3.2 * length / 40 }.map { frame.toXy(it.lat, it.lon) }
+        val last = frame.toXy(after.lat, after.lon)
+        assertTrue(before.minOf { (it - last).length() } < 5.0)
+        assertFalse(after.lat.isNaN())
+    }
+}

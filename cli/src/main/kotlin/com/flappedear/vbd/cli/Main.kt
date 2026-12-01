@@ -1,6 +1,9 @@
 package com.flappedear.vbd.cli
 
+import com.flappedear.betterdriver.timing.geo.GeoPoint
 import com.flappedear.vbd.bridge.IbtImport
+import com.flappedear.vbd.bridge.IracingSampleReader
+import com.flappedear.vbd.bridge.PositionCheck
 import com.flappedear.vbd.bridge.VboFile
 import com.flappedear.vbd.iracing.IbtFile
 import com.flappedear.vbd.iracing.LiveTelemetry
@@ -26,6 +29,7 @@ private const val Usage = """Virtual BetterDriver tools
   vbd coach [options]             Coach live in iRacing and record each session (Windows); Enter stops
   vbd replay <file.ibt> [options] Drive an .ibt file again with the coach and keep it as a session
   vbd voices                      List Windows' voices and audio outputs (Windows)
+  vbd check-positions <file.ibt>  How well positions from speed and heading follow the file's Lat/Lon
 
 Coach options:
   --lang pl|en                    Language of the cues (default pl)
@@ -48,6 +52,7 @@ fun main(args: Array<String>) {
             "coach" -> coach(args.drop(1))
             "replay" -> replay(args.drop(1))
             "voices" -> voices()
+            "check-positions" -> checkPositions(Path.of(args.getOrNull(1) ?: usage()))
             else -> usage()
         }
     } catch (e: Exception) {
@@ -117,6 +122,27 @@ private fun toVbo(args: List<String>): Int {
     IbtFile.open(input).use { ibt ->
         val result = Files.newBufferedWriter(output).use { VboFile.write(ibt, it, IbtImport(rate)) }
         println("Wrote $output: ${result.points} points from ${result.rows} rows, ${result.segments} on-track part(s).")
+    }
+    return 0
+}
+
+/** `vbd check-positions`: each way of reading iRacing's yaw against the file's real positions (FBBD-496). */
+private fun checkPositions(path: Path): Int {
+    IbtFile.open(path).use { ibt ->
+        val reader = IracingSampleReader(ibt.variables)
+        if (!reader.hasPositions || !reader.canDeadReckon) {
+            System.err.println("the file needs Lat, Lon, Yaw, Speed and LapDist")
+            return 1
+        }
+        val first = ibt.rows().map(reader::read).firstOrNull { it.hasPosition } ?: run {
+            System.err.println("no positions in the file")
+            return 1
+        }
+        val anchor = GeoPoint(first.lat, first.lon)
+        println("${path.fileName}: ${ibt.rowCount} rows, ${ibt.disk.sessionLapCount} laps")
+        for (r in PositionCheck.run(ibt.rows().map(reader::read), anchor)) {
+            println("  %-22s %7d points   error rms %8.1f m   max %8.1f m".format(r.heading, r.points, r.rmsMeters, r.maxMeters))
+        }
     }
     return 0
 }
