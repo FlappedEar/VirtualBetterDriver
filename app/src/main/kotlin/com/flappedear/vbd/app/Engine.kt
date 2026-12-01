@@ -71,6 +71,9 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
     /** What happened to each drive, and every error (FBBD-500). */
     val log = AppLog(File(store.dir, "app.log"))
 
+    @Volatile
+    private var lastStatus: String? = null
+
     /** The threads that may be saving a session: [close] waits for them. */
     private val workers = java.util.Collections.synchronizedList(ArrayList<Thread>())
 
@@ -223,7 +226,9 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
                 listener.sessionsChanged()
             },
             status = { text ->
-                log.line("iRacing: $text")
+                // Only changes: with the sim closed but its memory still there, the loop says "found" every 200 ms.
+                if (text != lastStatus) log.line("iRacing: $text")
+                lastStatus = text
                 when (text) {
                     "waiting for iRacing" -> listener.connection("Czekam na iRacing", false)
                     "iRacing found" -> listener.connection("iRacing uruchomiony", true)
