@@ -33,7 +33,8 @@ class AcSamples(
         }
 
         companion object {
-            // Not yet checked on the sim PC (FBBD-535): a mirrored track would turn left where it turns right.
+            // Checked on a recording at Silesia Ring (FBBD-535, 2026-12-02): placed so, the lap runs clockwise,
+            // as the track's ui_track.json says, and a positive steerAngle turns right. The mirror turns both.
             val Default = XEastZSouth
         }
     }
@@ -55,7 +56,8 @@ class AcSamples(
             speedMs = p.speedKmh / KmhPerMs,
             throttle = p.gas,
             brake = p.brake,
-            // AC1's steering unit is not documented (FBBD-535): left out until checked on the sim PC.
+            // AC1's steerAngle is the driver's input, positive to the right, not an angle: about 0.5 in a hairpin,
+            // 0.25 in a fast corner (FBBD-535, recorded at Silesia Ring). Degrees need the car's lock: left out.
             steeringRad = Double.NaN,
             rpm = p.rpm,
             // AC counts 0 reverse, 1 neutral; iRacing -1 and 0.

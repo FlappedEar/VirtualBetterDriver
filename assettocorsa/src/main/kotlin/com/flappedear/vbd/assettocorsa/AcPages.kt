@@ -61,14 +61,14 @@ data class AcPhysics(
     /** AC's gear: 0 reverse, 1 neutral, 2 first. */
     val gear: Int,
     val rpm: Double,
-    /** Unit not documented for AC1 (EVO's is -1..1); kept raw until checked on the sim PC. */
+    /** The steering input, positive to the right; not an angle (about 0.5 in a hairpin, FBBD-535). */
     val steerAngle: Double,
     val speedKmh: Double,
-    /** accG[0]: across the car, g (sign not yet checked on the sim PC). */
+    /** accG[0]: across the car, g; negative in a right-hand corner (recorded at Silesia Ring). */
     val lateralG: Double,
     /** accG[2]: along the car, g. */
     val longitudinalG: Double,
-    /** Heading (yaw), rad. */
+    /** Heading (yaw), rad: atan2(velocity z, velocity x) - pi/2 when not sliding (recorded). */
     val heading: Double,
 ) {
     companion object {
