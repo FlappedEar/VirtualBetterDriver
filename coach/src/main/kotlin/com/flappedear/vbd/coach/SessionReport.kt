@@ -12,7 +12,9 @@ import com.flappedear.betterdriver.analysis.summary.SessionProgress
 import com.flappedear.betterdriver.analysis.summary.quicker
 import com.flappedear.betterdriver.analysis.summary.readEarlierSessions
 import com.flappedear.betterdriver.analysis.summary.slower
+import com.flappedear.betterdriver.coach.CueKind
 import com.flappedear.betterdriver.coach.CueReview
+import com.flappedear.betterdriver.coach.ReviewedCue
 import com.flappedear.betterdriver.feature.analysis.AnalysisUi
 import com.flappedear.betterdriver.recorder.Confidence
 import com.flappedear.betterdriver.recorder.RecorderEvent
@@ -29,8 +31,12 @@ import kotlin.math.roundToInt
 /** One thing to work on next time: the corner, the change to make and the time it is worth. */
 data class NextStep(val name: String, val what: String, val time: String?, val primary: Boolean)
 
-/** One cue the coach said, and what the next pass through its corner did; [improved] null: not driven again. */
-data class SaidCue(val lap: Int, val text: String, val improved: Boolean?, val gain: String?)
+/**
+ * One cue the coach said, and what the next pass through its corner did: [improved] whether the driver did
+ * what the cue asked (null: not checked), [gain] how much quicker or slower that corner was ("zakręt 0.20 s
+ * wolniej"), and [verdict] both in words for the list, empty for a lap time or praise (FBBD-530).
+ */
+data class SaidCue(val lap: Int, val text: String, val improved: Boolean?, val gain: String?, val verdict: String = "")
 
 /**
  * What went well and what did not in one sim session (FBBD-506), in Polish, worked out by BetterDriver's
@@ -76,6 +82,9 @@ class ReviewedReport internal constructor(
 }
 
 object SessionReports {
+    /** Lines of a drive's log that are no coach events: the session it was saved as, the corner numbers kept. */
+    private val LogOnly = setOf("session", "identity")
+
     private const val MaxListed = 3
     private const val MillisPerSecond = 1000.0
 
@@ -105,18 +114,19 @@ object SessionReports {
 
     /**
      * The coach's events of session [id]: the import keeps none, so they are read from the drive's log in
-     * [dir], which ends with the session it was saved as ("<t>\tsession\t<id>", see [Drive]).
+     * [dir], which names the session it was saved as ("<t>\tsession\t<id>", see [Drive]). That line is
+     * not always the last: the track's corner numbers are logged after it (FBBD-503), and the analysis
+     * then found no log and said the coach had said nothing (FBBD-526).
      */
     fun coachEvents(dir: File, id: String): List<RecorderEvent> {
         val logs = dir.listFiles { f -> f.name.endsWith(".log") }.orEmpty()
         for (log in logs.sortedByDescending { it.name }) {
             val lines = runCatching { log.readLines() }.getOrNull() ?: continue
-            val last = lines.lastOrNull { it.isNotBlank() }?.split('\t') ?: continue
-            if (last.size < 3 || last[1] != "session" || last[2] != id) continue
-            return lines.mapNotNull { line ->
-                val f = line.split('\t', limit = 3)
+            val fields = lines.map { it.split('\t', limit = 3) }
+            if (fields.none { it.size == 3 && it[1] == "session" && it[2].trim() == id }) continue
+            return fields.mapNotNull { f ->
                 val t = f.getOrNull(0)?.toLongOrNull()
-                if (t == null || f.size < 3 || f[1] == "session") null else RecorderEvent(t, f[1], f[2])
+                if (t == null || f.size < 3 || f[1] in LogOnly) null else RecorderEvent(t, f[1], f[2])
             }
         }
         return emptyList()
@@ -172,8 +182,8 @@ object SessionReports {
 
         val judged = cues.cues.filter { it.result != null }
         val worked = judged.filter { it.result!!.improved }
-        if (worked.isNotEmpty()) good += "Wskazówki coacha zadziałały: ${worked.size} z ${judged.size}"
-        if (judged.size > worked.size) bad += "Wskazówki bez poprawy: ${judged.size - worked.size} z ${judged.size}"
+        if (worked.isNotEmpty()) good += "Wskazówki wykonane: ${worked.size} z ${judged.size}"
+        if (judged.size > worked.size) bad += "Wskazówki niewykonane: ${judged.size - worked.size} z ${judged.size}"
 
         val note = when {
             review.track == null -> "Sesja bez toru: brak okrążeń do analizy."
@@ -208,16 +218,14 @@ object SessionReports {
                     lap = c.cue.lap,
                     text = c.cue.text,
                     improved = c.result?.improved,
-                    gain = c.result?.takeIf { it.confidence == Confidence.HIGH }?.let {
-                        val s = it.gainMicros / 1_000_000.0
-                        if (s >= 0) "−${seconds(s)}" else "+${seconds(-s)}"
-                    },
+                    gain = c.result?.takeIf { it.confidence == Confidence.HIGH }?.let { cornerGain(it.gainMicros) },
+                    verdict = cueVerdict(c),
                 )
             },
             cueSummary = when {
                 cues.cues.isEmpty() -> "Coach nic nie mówił w tej sesji"
                 judged.isEmpty() -> "Wskazówek: ${cues.cues.size}"
-                else -> "Wskazówek: ${cues.cues.size} · poprawa w ${worked.size} z ${judged.size} zakrętów"
+                else -> "Wskazówek: ${cues.cues.size} · wykonane ${worked.size} z ${judged.size}"
             },
             note = note,
         )
@@ -257,6 +265,27 @@ object SessionReports {
     }
 
     fun seconds(s: Double): String = String.format(Locale.ROOT, "%.2f s", s)
+
+    /**
+     * The corner's time after a cue against the pass it was said from, [gainMicros] positive when quicker:
+     * "zakręt 1.48 s szybciej". A sign alone read as the opposite next to the verdict (FBBD-530).
+     */
+    internal fun cornerGain(gainMicros: Long): String {
+        val s = gainMicros / 1_000_000.0
+        return if (s >= 0) "zakręt ${seconds(s)} szybciej" else "zakręt ${seconds(-s)} wolniej"
+    }
+
+    /**
+     * What the list says about cue [c]: nothing for a lap time or praise, which ask for nothing; "nie
+     * sprawdzono" when the corner was not driven again cleanly; else whether the driver did what the cue
+     * asked ("zrobione", "nie zrobione"), which is not the same as the corner being quicker (FBBD-530).
+     */
+    internal fun cueVerdict(c: ReviewedCue): String {
+        if (c.cue.kind == CueKind.LapTime || c.cue.kind == CueKind.Praise) return ""
+        val r = c.result ?: return "nie sprawdzono"
+        val done = if (r.improved) "zrobione" else "nie zrobione"
+        return if (r.confidence == Confidence.HIGH) "$done · ${cornerGain(r.gainMicros)}" else done
+    }
 
     fun lapTime(seconds: Double): String {
         val ms = (seconds * MillisPerSecond).roundToInt()

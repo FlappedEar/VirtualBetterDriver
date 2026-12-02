@@ -13,7 +13,12 @@ import com.flappedear.betterdriver.timing.geo.LocalFrame
 import com.flappedear.betterdriver.timing.geo.Xy
 import com.flappedear.betterdriver.timing.geo.distanceMeters
 import com.flappedear.betterdriver.timing.track.TrackLine
+import com.flappedear.betterdriver.timing.map.WebMercator
+import com.flappedear.betterdriver.timing.map.WorldPx
+import com.flappedear.betterdriver.timing.venue.EdgeBasis
 import com.flappedear.vbd.bridge.IracingSample
+import com.flappedear.vbd.coach.imagery.SatelliteTiles
+import com.flappedear.vbd.coach.imagery.TileId
 import com.flappedear.vbd.bridge.SimTracks
 import com.flappedear.vbd.iracing.SessionFacts
 import org.junit.jupiter.api.Test
@@ -125,11 +130,64 @@ class SimSessionTest {
         assertEquals(1, venues.listFiles()!!.count { it.name.endsWith(".venue.json") }, "one map, in the layout's own folder")
         // A replay of an older drive, added later, still makes the map again (Codex review of #22).
         val track = store.tracks.all().first()
-        val made = assertNotNull(SimVenues(store).refresh("ir-4242", track, 0L))
+        val made = assertNotNull(SimVenues(store).refresh("ir-4242", track, 0L).venue)
         assertNotNull(drive(store, laps = 4, day = -5).finish())
-        val again = assertNotNull(SimVenues(store).refresh("ir-4242", track, 1L))
+        val again = assertNotNull(SimVenues(store).refresh("ir-4242", track, 1L).venue)
         assertEquals(0L, made.createdUtcMillis)
         assertEquals(1L, again.createdUtcMillis, "made again, not the kept map")
+    }
+
+    /**
+     * Satellite images of the oval (FBBD-529): grey tarmac [halfWidth] either side of its centre line,
+     * [shiftNorth] metres north of where iRacing has it, on grass. A tile is on this PC once fetched.
+     */
+    private class OvalImages(val halfWidth: Double = 6.0, val shiftNorth: Double = 0.0) : SatelliteTiles {
+        override val provider = "test images"
+        override val zoom = 17
+        override val imagePx = 512
+        val fetched: MutableSet<TileId> = Collections.synchronizedSet(HashSet())
+        private val made = HashMap<TileId, IntArray>()
+
+        override fun cached(id: TileId): IntArray? = if (id !in fetched) null else made.getOrPut(id) {
+            IntArray(imagePx * imagePx) { i ->
+                val g = WebMercator.toGeo(WorldPx(id.x * imagePx + i % imagePx + 0.5, id.y * imagePx + i / imagePx + 0.5), zoom + 1.0)
+                val off = OvalLaps.fromCentre(g.lat - shiftNorth / 111_320.0, g.lon)
+                if (off <= halfWidth) 0x555555 else 0x2E6B2E
+            }
+        }
+
+        override fun fetch(id: TileId) {
+            fetched += id
+        }
+    }
+
+    @Test
+    fun `with satellite images the map's edges are read from them - once fetched, and only when the laps fit`() {
+        val store = SimStore(dir)
+        assertNotNull(drive(store, laps = 4, day = 0).finish())
+        assertNotNull(drive(store, laps = 4, day = 1).finish())
+        val track = store.tracks.all().first()
+        val images = OvalImages()
+        val venues = SimVenues(store, images)
+        val pending = venues.refresh("ir-4242", track, 0L)
+        assertEquals(EdgeBasis.Driven, assertNotNull(pending.venue).corridors.first().edgeBasis, "driven until the images are here")
+        assertTrue(pending.edges.startsWith("driven (images pending") && pending.missing.isNotEmpty(), pending.edges)
+        assertEquals(pending.missing.size, venues.fetch(pending.missing))
+        val read = venues.refresh("ir-4242", track, 1L)
+        assertTrue(read.edges.startsWith("image inside="), read.edges)
+        val venue = assertNotNull(read.venue)
+        assertTrue(venue.corridors.all { it.edgeBasis == EdgeBasis.Image })
+        val widths = venue.corridors.flatMap { it.left + it.right }
+        assertEquals(6.0, widths.sorted()[widths.size / 2], 1.0, "the painted tarmac's half width")
+        // Kept, not read again, while the sessions are the same.
+        val kept = venues.refresh("ir-4242", track, 2L)
+        assertEquals(1L, assertNotNull(kept.venue).createdUtcMillis)
+        assertEquals(read.edges, kept.edges)
+        // Images placed 15 m off iRacing's positions: the laps do not fit them, the driven edges stay.
+        val off = OvalImages(shiftNorth = 15.0).also { it.fetched += pending.missing }
+        val apart = SimVenues(store, off).also { File(it.dir("ir-4242"), "sessions.seen").delete() }.refresh("ir-4242", track, 3L)
+        assertTrue(apart.edges.startsWith("driven (image"), apart.edges)
+        assertEquals(EdgeBasis.Driven, assertNotNull(apart.venue).corridors.first().edgeBasis)
     }
 
     @Test
