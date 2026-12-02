@@ -2,6 +2,9 @@ package com.flappedear.vbd.coach
 
 import com.flappedear.betterdriver.transfer.foreign.ImportedSession
 import com.flappedear.betterdriver.timing.geo.GeoPoint
+import com.flappedear.vbd.assettocorsa.AcLive
+import com.flappedear.vbd.assettocorsa.AcStatus
+import com.flappedear.vbd.bridge.AcSamples
 import com.flappedear.vbd.bridge.DeadReckoning
 import com.flappedear.vbd.bridge.IracingSampleReader
 import com.flappedear.vbd.bridge.SimTracks
@@ -12,10 +15,10 @@ import com.flappedear.vbd.iracing.SessionFacts
 import com.flappedear.vbd.iracing.Variables
 
 /**
- * Follows iRacing while it runs (FBBD-493): each iRacing session (practice, qualifying, race, or the
+ * Follows iRacing, or Assetto Corsa (FBBD-535, [AcFollow]), while it runs (FBBD-493): each iRacing session (practice, qualifying, race, or the
  * same one joined again) is one [Drive], made by [begin] at its first sample and ended, with [ended],
  * when iRacing moves to another session, its clock goes back (a reset), it stops sending, or it closes.
- * Waits for iRacing to start, and for it again after it closes, until [stop].
+ * Waits for a sim to start, and for one again after it closes, until [stop].
  */
 class LiveLoop(
     private val begin: (facts: SessionFacts, utcMicros: (sessionTime: Double) -> Long) -> Drive,
@@ -23,6 +26,8 @@ class LiveLoop(
     private val status: (String) -> Unit = {},
     /** Track paths kept between sessions (FBBD-499): at a known track, positions from the first metre. */
     private val paths: TrackPaths? = null,
+    /** Follow Assetto Corsa too (FBBD-535), whichever of the two runs. */
+    private val assettoCorsa: Boolean = true,
 ) {
     private var drive: Drive? = null
     private var positions: DeadReckoning? = null
@@ -31,20 +36,31 @@ class LiveLoop(
     fun run(stop: () -> Boolean) {
         var waiting = false
         while (!stop()) {
+            var found = false
             val live = LiveTelemetry.open()
-            if (live == null) {
-                if (!waiting) status("waiting for iRacing")
-                waiting = true
-                Thread.sleep(RetryMillis)
-                continue
+            if (live != null) {
+                found = true
+                waiting = false
+                status(IracingFoundStatus)
+                // A header that makes no sense must not end the loop (FBBD-495): say so and open it again.
+                try {
+                    live.use { follow(it, stop) }
+                } catch (e: IrsdkFormatException) {
+                    status("iRacing telemetry unreadable: ${e.message}")
+                    Thread.sleep(RetryMillis)
+                }
             }
-            waiting = false
-            status("iRacing found")
-            // A header that makes no sense must not end the loop (FBBD-495): say so and open it again.
-            try {
-                live.use { follow(it, stop) }
-            } catch (e: IrsdkFormatException) {
-                status("iRacing telemetry unreadable: ${e.message}")
+            // iRacing's memory can outlive the sim, so Assetto Corsa is looked for whatever iRacing said (FBBD-535).
+            val ac = if (assettoCorsa && !stop()) AcLive.open() else null
+            if (ac != null) {
+                found = true
+                waiting = false
+                status(AcFoundStatus)
+                ac.use { AcFollow(it).run(stop) }
+            }
+            if (!found) {
+                if (!waiting) status(WaitingStatus)
+                waiting = true
                 Thread.sleep(RetryMillis)
             }
         }
@@ -114,6 +130,64 @@ class LiveLoop(
         }
     }
 
+    /**
+     * Follows Assetto Corsa (FBBD-535) until it closes: its pages have no data-ready event, so they are
+     * read [AcPollMillis] apart and a sample is taken when the physics moved on. One drive lasts while the
+     * game keeps the same track, car and session type and the lap count does not go back (a restart);
+     * leaving to the menu ends it, a pause or a replay does not.
+     */
+    private inner class AcFollow(private val ac: AcLive) {
+        private val samples = AcSamples()
+        private var key: Triple<String, String, Int>? = null
+        private var laps = -1
+        private var t0 = 0L
+        private var lastPacket = Int.MIN_VALUE
+        private var movedAt = System.nanoTime()
+
+        fun run(stop: () -> Boolean) {
+            try {
+                while (!stop()) {
+                    Thread.sleep(AcPollMillis)
+                    val f = ac.read() ?: continue
+                    val g = f.graphics
+                    val now = System.nanoTime()
+                    val moved = f.physics.packetId != lastPacket
+                    if (moved) {
+                        lastPacket = f.physics.packetId
+                        movedAt = now
+                    }
+                    // Still for long, live or in the menu: the game closed (its memory stays while it is open here).
+                    val gone = now - movedAt > QuietNanos
+                    if (g.status == AcStatus.Off) {
+                        end()
+                        key = null
+                        if (gone) return
+                        continue
+                    }
+                    if (!moved) {
+                        if (g.status == AcStatus.Live && gone) return
+                        continue
+                    }
+                    if (g.status != AcStatus.Live) continue
+                    val k = Triple(f.static.track + "/" + f.static.trackConfiguration, f.static.carModel, g.session)
+                    if (drive != null && (k != key || g.completedLaps < laps)) end()
+                    laps = g.completedLaps
+                    if (drive == null) {
+                        key = k
+                        t0 = now
+                        val facts = AcSamples.facts(f.static)
+                        val utc0 = System.currentTimeMillis() * MicrosPerMilli
+                        drive = begin(facts) { t -> utc0 + (t * MicrosPerSecond).toLong() }
+                        status(AcPositionsStatus)
+                    }
+                    drive?.sample(samples.sample(f, (now - t0) / NanosPerSecond))
+                }
+            } finally {
+                end()
+            }
+        }
+    }
+
     private fun end() {
         val d = drive ?: return
         drive = null
@@ -121,6 +195,14 @@ class LiveLoop(
     }
 
     companion object {
+        /** Said while no sim runs. */
+        const val WaitingStatus = "waiting for iRacing or Assetto Corsa"
+        const val IracingFoundStatus = "iRacing found"
+        const val AcFoundStatus = "Assetto Corsa found"
+
+        /** Said when an Assetto Corsa drive starts: its positions are the game's own, recorded from the start. */
+        const val AcPositionsStatus = "Assetto Corsa: positions from the game, recording from the start"
+
         /** Said when positions are worked out: nothing is recorded or coached until a whole lap is driven. */
         const val DeadReckoningStatus = "positions from speed and heading: recording starts after one whole lap"
 
@@ -139,6 +221,8 @@ class LiveLoop(
         private const val DefaultLat = 45.0
         private const val DefaultLon = 10.0
         private const val RetryMillis = 2_000L
+        private const val AcPollMillis = 16L
+        private const val NanosPerSecond = 1_000_000_000.0
         private const val WaitMillis = 200
         private const val QuietNanos = 10_000_000_000L
         private const val MicrosPerMilli = 1_000L

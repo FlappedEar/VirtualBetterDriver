@@ -90,7 +90,7 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
     fun start() {
         newVoice()
         if (!LiveTelemetry.supported) {
-            listener.connection("Na żywo tylko na Windowsie z iRacingiem", false)
+            listener.connection("Na żywo tylko na Windowsie z iRacingiem lub Assetto Corsa", false)
             return
         }
         log.line("start: data ${store.dir}")
@@ -238,7 +238,7 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
         LiveLoop(
             begin = { facts, utc ->
                 busy.set(true)
-                listener.connection("iRacing połączony", true)
+                listener.connection(if (facts.sim == SessionFacts.AssettoCorsa) "Assetto Corsa połączone" else "iRacing połączony", true)
                 drive(facts, utc, realTime = true, coached = true, replay = false)
             },
             ended = { _, made ->
@@ -248,11 +248,14 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
             },
             status = { text ->
                 // Only changes: with the sim closed but its memory still there, the loop says "found" every 200 ms.
-                if (text != lastStatus) log.line("iRacing: $text")
+                if (text != lastStatus) log.line("sim: $text")
                 lastStatus = text
                 when (text) {
-                    "waiting for iRacing" -> listener.connection("Czekam na iRacing", false)
-                    "iRacing found" -> listener.connection("iRacing uruchomiony", true)
+                    LiveLoop.WaitingStatus -> listener.connection("Czekam na iRacing lub Assetto Corsa", false)
+                    LiveLoop.IracingFoundStatus -> listener.connection("iRacing uruchomiony", true)
+                    // FBBD-535: Assetto Corsa gives positions itself, so a drive is recorded from the start.
+                    LiveLoop.AcFoundStatus -> listener.connection("Assetto Corsa uruchomione", true)
+                    LiveLoop.AcPositionsStatus -> listener.connection("Jazda: pozycje z gry, nagrywanie od startu", true)
                     // FBBD-496: no Lat/Lon live, so the first whole lap sets the path.
                     LiveLoop.KnownPathStatus -> listener.connection("Jazda: tor znany, nagrywanie od startu", true)
                     LiveLoop.DeadReckoningStatus -> listener.connection("Jazda: nagrywanie od drugiego pełnego okrążenia", true)
