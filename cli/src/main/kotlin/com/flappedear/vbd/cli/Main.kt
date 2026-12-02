@@ -30,6 +30,9 @@ private const val Usage = """Virtual BetterDriver tools
   vbd replay <file.ibt|.vbo> [options]
                                   Drive an .ibt file, or a live drive from the data folder's live\ (.vbo),
                                   again with the coach and keep it as a session
+  vbd export-vbo [--out <folder>] [session id ...]
+                                  Write the kept sessions (all, or those named) again as VBO files
+                                  (default folder Documents\VirtualBetterDriver\VBO)
   vbd voices                      List Windows' voices and audio outputs (Windows)
   vbd check-positions <file.ibt>  How well positions from speed and heading follow the file's Lat/Lon
 
@@ -51,6 +54,7 @@ fun main(args: Array<String>) {
             "live-vars" -> liveVars()
             "vars" -> vars(Path.of(args.getOrNull(1) ?: usage()))
             "to-vbo" -> toVbo(args.drop(1))
+            "export-vbo" -> exportVbo(args.drop(1))
             "coach" -> coach(args.drop(1))
             "replay" -> replay(args.drop(1))
             "voices" -> voices()
