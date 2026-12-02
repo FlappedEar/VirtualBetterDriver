@@ -64,6 +64,9 @@ class ReviewedReport internal constructor(val report: SessionReport, private val
 }
 
 object SessionReports {
+    /** Lines of a drive's log that are no coach events: the session it was saved as, the corner numbers kept. */
+    private val LogOnly = setOf("session", "identity")
+
     private const val MaxListed = 3
     private const val MillisPerSecond = 1000.0
 
@@ -91,18 +94,19 @@ object SessionReports {
 
     /**
      * The coach's events of session [id]: the import keeps none, so they are read from the drive's log in
-     * [dir], which ends with the session it was saved as ("<t>\tsession\t<id>", see [Drive]).
+     * [dir], which names the session it was saved as ("<t>\tsession\t<id>", see [Drive]). That line is
+     * not always the last: the track's corner numbers are logged after it (FBBD-503), and the analysis
+     * then found no log and said the coach had said nothing (FBBD-526).
      */
     fun coachEvents(dir: File, id: String): List<RecorderEvent> {
         val logs = dir.listFiles { f -> f.name.endsWith(".log") }.orEmpty()
         for (log in logs.sortedByDescending { it.name }) {
             val lines = runCatching { log.readLines() }.getOrNull() ?: continue
-            val last = lines.lastOrNull { it.isNotBlank() }?.split('\t') ?: continue
-            if (last.size < 3 || last[1] != "session" || last[2] != id) continue
-            return lines.mapNotNull { line ->
-                val f = line.split('\t', limit = 3)
+            val fields = lines.map { it.split('\t', limit = 3) }
+            if (fields.none { it.size == 3 && it[1] == "session" && it[2].trim() == id }) continue
+            return fields.mapNotNull { f ->
                 val t = f.getOrNull(0)?.toLongOrNull()
-                if (t == null || f.size < 3 || f[1] == "session") null else RecorderEvent(t, f[1], f[2])
+                if (t == null || f.size < 3 || f[1] in LogOnly) null else RecorderEvent(t, f[1], f[2])
             }
         }
         return emptyList()
