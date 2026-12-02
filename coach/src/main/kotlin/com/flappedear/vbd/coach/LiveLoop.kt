@@ -145,6 +145,14 @@ class LiveLoop(
         private var lastPacket = Int.MIN_VALUE
         private var movedAt = System.nanoTime()
 
+        /** When the drive was paused or replayed (FBBD-537), and how long it was in all: not driving time. */
+        private var stoppedAt: Long? = null
+        private var stoppedNanos = 0L
+        private var checkedAt = 0L
+
+        /** The drive's clock: seconds driven since it began, pauses and replays left out. */
+        private fun clock(now: Long) = (now - t0 - stoppedNanos) / NanosPerSecond
+
         fun run(stop: () -> Boolean) {
             try {
                 while (!stop()) {
@@ -158,6 +166,7 @@ class LiveLoop(
                         movedAt = now
                     }
                     // Still for long, live or in the menu: the game closed (its memory stays while it is open here).
+                    // Paused or in a replay it is still too, so there the game's process says (FBBD-537).
                     val gone = now - movedAt > QuietNanos
                     if (g.status == AcStatus.Off) {
                         end()
@@ -165,23 +174,39 @@ class LiveLoop(
                         if (gone) return
                         continue
                     }
-                    if (!moved) {
-                        if (g.status == AcStatus.Live && gone) return
+                    if (g.status != AcStatus.Live) {
+                        // A pause or a replay breaks the drive where it stopped (FBBD-537): an off-track sample,
+                        // so the session and the coach see a gap, not the car standing on the track.
+                        val d = drive
+                        if (d != null && stoppedAt == null) {
+                            stoppedAt = now
+                            d.sample(samples.sample(f, clock(now)))
+                        }
+                        if (gone && now - checkedAt > ProcessCheckNanos) {
+                            checkedAt = now
+                            if (!AcLive.gameRunning()) return
+                        }
                         continue
                     }
-                    if (g.status != AcStatus.Live) continue
+                    if (!moved) {
+                        if (gone) return
+                        continue
+                    }
+                    stoppedAt?.let { stoppedNanos += now - it }
+                    stoppedAt = null
                     val k = Triple(f.static.track + "/" + f.static.trackConfiguration, f.static.carModel, g.session)
                     if (drive != null && (k != key || g.completedLaps < laps)) end()
                     laps = g.completedLaps
                     if (drive == null) {
                         key = k
                         t0 = now
+                        stoppedNanos = 0L
                         val facts = AcSamples.facts(f.static)
                         val utc0 = System.currentTimeMillis() * MicrosPerMilli
                         drive = begin(facts) { t -> utc0 + (t * MicrosPerSecond).toLong() }
                         status(AcPositionsStatus)
                     }
-                    drive?.sample(samples.sample(f, (now - t0) / NanosPerSecond))
+                    drive?.sample(samples.sample(f, clock(now)))
                 }
             } finally {
                 end()
@@ -216,7 +241,7 @@ class LiveLoop(
         /** Worked-out positions at [facts]' track, starting from its kept path when there is one. */
         fun positionsFor(facts: SessionFacts, paths: TrackPaths?): DeadReckoning {
             val id = SimTracks.id(facts)
-            // Where the track lies on the real place, for its VBO files (FBBD-536).
+            // Where the track lies on the real place, for its VBO files (FBBD-537).
             paths?.let { TrackPlacements.turned(it, facts) }
             return DeadReckoning(anchorOf(facts), known = paths?.load(id), onPath = { paths?.save(id, it) })
         }
@@ -225,6 +250,7 @@ class LiveLoop(
         private const val DefaultLon = 10.0
         private const val RetryMillis = 2_000L
         private const val AcPollMillis = 16L
+        private const val ProcessCheckNanos = 1_000_000_000L
         private const val NanosPerSecond = 1_000_000_000.0
         private const val WaitMillis = 200
         private const val QuietNanos = 10_000_000_000L

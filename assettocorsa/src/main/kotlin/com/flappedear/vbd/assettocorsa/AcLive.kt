@@ -65,6 +65,17 @@ class AcLive private constructor(
         private const val FileMapRead = 0x0004
         private const val CopyAttempts = 3
 
+        /** The game's executables: acs.exe, and acs_x86.exe for the 32-bit build. */
+        private val GameExecutables = setOf("acs.exe", "acs_x86.exe")
+
+        /**
+         * Whether the game's process runs (FBBD-537): paused or in a replay its pages stand still as they do
+         * after it closed, and the memory stays while this app has it open.
+         */
+        fun gameRunning(): Boolean = ProcessHandle.allProcesses().anyMatch { p ->
+            p.info().command().map { java.io.File(it).name.lowercase() in GameExecutables }.orElse(false)
+        }
+
         val supported: Boolean get() = System.getProperty("os.name").orEmpty().startsWith("Windows")
 
         /** The game's shared memory in [layout], or null when it is not running (or not on Windows). */
