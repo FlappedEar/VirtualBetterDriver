@@ -28,11 +28,11 @@ object OvalLaps {
     private const val Lat0 = 50.0
     private const val Lon0 = 19.0
 
-    fun yaml(trackId: Int = 4242) = """---
+    fun yaml(trackId: Int = 4242, place: String = "") = """---
 WeekendInfo:
  TrackName: test oval
  TrackID: $trackId
- TrackDisplayName: Test Oval
+$place TrackDisplayName: Test Oval
  TrackConfigName: Full
 DriverInfo:
  DriverCarIdx: 0
@@ -107,8 +107,36 @@ DriverInfo:
         garageSeconds: Double = 2.0,
         trackId: Int = 4242,
         yaw: Boolean = false,
-    ): IbtFile {
-        val b = IbtBuilder(yaml(trackId))
+        /**
+         * iRacing's TrackNorthOffset (FBBD-536): with it, Yaw is in the track's own frame, turned a
+         * quarter turn less than this anticlockwise from the real one, and the session info has it with
+         * the track's anchor, [Anchor] (east, north metres from the oval's centre).
+         */
+        northOffset: Double? = null,
+    ): IbtFile = IbtFile.of(bytes(laps, startDate, cornerMs, garageSeconds, trackId, yaw, northOffset))
+
+    /** Where the track's anchor (TrackLatitude, TrackLongitude) is with a [northOffset]: east, north metres. */
+    val Anchor = 40.0 to 90.0
+
+    fun anchorLat() = Lat0 + Anchor.second / MetersPerDegLat
+
+    fun anchorLon() = Lon0 + Anchor.first / (MetersPerDegLat * cos(Math.toRadians(Lat0)))
+
+    @Suppress("LongParameterList", "LongMethod")
+    fun bytes(
+        laps: Int,
+        startDate: Long,
+        cornerMs: Double = 20.0,
+        garageSeconds: Double = 2.0,
+        trackId: Int = 4242,
+        yaw: Boolean = false,
+        northOffset: Double? = null,
+    ): ByteArray {
+        val place = northOffset?.let {
+            " TrackLatitude: ${anchorLat()} m\n TrackLongitude: ${anchorLon()} m\n TrackNorthOffset: $it rad\n"
+        } ?: ""
+        val turn = northOffset?.let { PI / 2 - it } ?: 0.0
+        val b = IbtBuilder(yaml(trackId, place))
             .variable("SessionTime", VarType.Double, "s")
             .variable("Lat", VarType.Double, "deg")
             .variable("Lon", VarType.Double, "deg")
@@ -141,7 +169,7 @@ DriverInfo:
             val (ax, ay) = xy(s + 0.5)
             val heading = atan2(ay - y, ax - x)
             b.row(
-                (if (yaw) mapOf("Yaw" to heading, "VelocityX" to (if (garage) 0.0 else v), "VelocityY" to 0.0) else emptyMap()) +
+                (if (yaw) mapOf("Yaw" to heading - turn, "VelocityX" to (if (garage) 0.0 else v), "VelocityY" to 0.0) else emptyMap()) +
                 mapOf(
                     "SessionTime" to b.startTime + t,
                     "Lat" to Lat0 + y / MetersPerDegLat,
@@ -164,6 +192,6 @@ DriverInfo:
                 s += v * dt
             }
         }
-        return IbtFile.of(b.build())
+        return b.build()
     }
 }

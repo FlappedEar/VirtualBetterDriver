@@ -9,6 +9,7 @@ import com.flappedear.vbd.bridge.DeadReckoning
 import com.flappedear.vbd.bridge.IracingSampleReader
 import com.flappedear.vbd.bridge.SimTracks
 import com.flappedear.vbd.bridge.TrackPaths
+import com.flappedear.vbd.bridge.TrackPlacements
 import com.flappedear.vbd.iracing.IrsdkFormatException
 import com.flappedear.vbd.iracing.LiveTelemetry
 import com.flappedear.vbd.iracing.SessionFacts
@@ -215,6 +216,8 @@ class LiveLoop(
         /** Worked-out positions at [facts]' track, starting from its kept path when there is one. */
         fun positionsFor(facts: SessionFacts, paths: TrackPaths?): DeadReckoning {
             val id = SimTracks.id(facts)
+            // Where the track lies on the real place, for its VBO files (FBBD-536).
+            paths?.let { TrackPlacements.turned(it, facts) }
             return DeadReckoning(anchorOf(facts), known = paths?.load(id), onPath = { paths?.save(id, it) })
         }
 

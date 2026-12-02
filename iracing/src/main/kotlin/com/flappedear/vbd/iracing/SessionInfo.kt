@@ -14,6 +14,11 @@ data class SessionFacts(
     val trackLongitude: Double?,
     val carName: String?,
     /**
+     * How the track's own frame is turned against north, rad (FBBD-536): positions worked out from Yaw
+     * lie turned by a quarter turn less than this, anticlockwise, against the map.
+     */
+    val trackNorthOffset: Double? = null,
+    /**
      * Which sim the session is from (FBBD-535): [Iracing], or [AssettoCorsa]; it starts every track id.
      * iRacing's YAML has no such key; a live drive's VBO file of another sim keeps it as "VbdSim".
      */
@@ -47,6 +52,7 @@ data class SessionFacts(
                 trackLatitude = number("TrackLatitude"),
                 trackLongitude = number("TrackLongitude"),
                 carName = carName,
+                trackNorthOffset = number("TrackNorthOffset"),
                 sim = value(SimKey) ?: Iracing,
             )
         }

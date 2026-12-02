@@ -83,7 +83,9 @@ class Drive(
         if (liveDir != null && s.sessionTime.isFinite()) {
             val l = live ?: runCatching {
                 val f = File(liveDir, "$id.vbo")
-                LiveVbo(f, facts, utcMicros(s.sessionTime) / MicrosPerMilli).also { liveFile = f }
+                // Placed on the real track when its placement is known (FBBD-536).
+                val placement = runCatching { store.paths.placement(SimTracks.id(facts)) }.getOrNull()
+                LiveVbo(f, facts, utcMicros(s.sessionTime) / MicrosPerMilli, placement).also { liveFile = f }
             }.getOrNull()?.also { live = it }
             l?.sample(s, utcMicros(s.sessionTime))
         }
