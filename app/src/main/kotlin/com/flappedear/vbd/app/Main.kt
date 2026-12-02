@@ -10,6 +10,7 @@ import com.flappedear.vbd.coach.SessionReports
 import com.flappedear.vbd.coach.SimStore
 import com.flappedear.vbd.coach.voice.JavaSoundPlayer
 import com.flappedear.vbd.coach.voice.SapiRenderer
+import com.flappedear.vbd.coach.imagery.MapKeyStore
 import com.flappedear.vbd.iracing.account.AccountStore
 import com.formdev.flatlaf.FlatDarkLaf
 import java.awt.BorderLayout
@@ -458,6 +459,9 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
             add(Look.card(form, "Ustawienia"))
             add(Box.createVerticalStrut(16))
             add(Look.card(account, "Konto iRacing (mapy torów)"))
+            add(Box.createVerticalStrut(16))
+            // Satellite images of sim tracks for the model line's edges (FBBD-529).
+            add(Look.card(MapKeyPanel(MapKeyStore(java.io.File(engine.store.dir, MapKeyStore.FileName)), Look.Muted, Look.Good), "Zdjęcia satelitarne (MapTiler)"))
         }
         return page("Coach", null, JScrollPane(column).apply {
             border = null
