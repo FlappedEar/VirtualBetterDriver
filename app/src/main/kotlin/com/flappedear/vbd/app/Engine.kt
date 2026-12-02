@@ -7,6 +7,7 @@ import com.flappedear.betterdriver.coach.CueSoundStart
 import com.flappedear.betterdriver.timing.live.placeName
 import com.flappedear.betterdriver.transfer.foreign.ImportedSession
 import com.flappedear.vbd.bridge.IracingSample
+import com.flappedear.vbd.bridge.TrackPlacements
 import com.flappedear.vbd.coach.Drive
 import com.flappedear.vbd.coach.IbtReplay
 import com.flappedear.vbd.coach.LiveLoop
@@ -212,6 +213,11 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
     private fun saveVbo(s: ImportedSession): File? = runCatching {
         vboDir.mkdirs()
         val out = File(vboDir, SessionExport.fileName(s.detection.placeName, s.id))
+        // The track's place measured from iRacing's .ibt files, if not yet (FBBD-536).
+        SessionExport.layoutOf(store, s.id)?.let { layout ->
+            runCatching { TrackPlacements.measure(store.paths, layouts = setOf(layout)) }
+                .onSuccess { it.forEach { l -> log.line("placement: $l") } }
+        }
         SessionExport.vbo(store, s.id, out)
         log.line("vbo: ${out.path}")
         out

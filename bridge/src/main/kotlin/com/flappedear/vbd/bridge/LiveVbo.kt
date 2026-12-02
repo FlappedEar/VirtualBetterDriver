@@ -1,6 +1,7 @@
 package com.flappedear.vbd.bridge
 
 import com.flappedear.betterdriver.recorder.vbo.VboColumn
+import com.flappedear.betterdriver.timing.geo.GeoPoint
 import com.flappedear.betterdriver.recorder.vbo.VboDocument
 import com.flappedear.betterdriver.recorder.vbo.VboWriter
 import com.flappedear.vbd.iracing.SessionFacts
@@ -19,7 +20,13 @@ import java.util.concurrent.TimeUnit
  * loses at most that much. The session facts are kept as "Key: value" comment lines, read back by
  * [SessionFacts.of].
  */
-class LiveVbo(file: File, facts: SessionFacts, startUtcMillis: Long) : Closeable {
+class LiveVbo(
+    file: File,
+    facts: SessionFacts,
+    startUtcMillis: Long,
+    /** Where the track's worked-out positions lie on the real place (FBBD-536): the file's are placed. */
+    private val placement: TrackPlacement? = null,
+) : Closeable {
     private val queue = LinkedBlockingQueue<DoubleArray>()
 
     @Volatile
@@ -33,7 +40,7 @@ class LiveVbo(file: File, facts: SessionFacts, startUtcMillis: Long) : Closeable
     /** Adds [s], driven at [utcMicros]; never blocks the caller. */
     fun sample(s: IracingSample, utcMicros: Long) {
         if (closed) return
-        queue.put(row(s, utcMicros))
+        queue.put(row(s, utcMicros, placement))
     }
 
     /** Writes what is left and closes the file; waits for the writer at most [timeoutMillis]. */
@@ -60,7 +67,7 @@ class LiveVbo(file: File, facts: SessionFacts, startUtcMillis: Long) : Closeable
         val rows = generateSequence(::next)
         out.use {
             runCatching {
-                VboWriter(it).write(VboDocument(startUtcMillis, Columns, comments(facts), rows = rows))
+                VboWriter(it).write(VboDocument(startUtcMillis, Columns, comments(facts, placement), rows = rows))
             }
         }
     }
@@ -73,6 +80,8 @@ class LiveVbo(file: File, facts: SessionFacts, startUtcMillis: Long) : Closeable
         private const val MillisPerMicro = 1e-3
         private const val KmhPerMs = 3.6
         private const val Percent = 100.0
+        private const val QuarterTurn = 90.0
+        private const val FullTurn = 360.0
 
         private fun extra(name: String, unit: String, decimals: Int) =
             VboColumn(name, name, unit.ifEmpty { "-" }, VboWriter.decimal(decimals))
@@ -105,13 +114,21 @@ class LiveVbo(file: File, facts: SessionFacts, startUtcMillis: Long) : Closeable
 
         private fun Double.orZero() = if (isFinite()) this else 0.0
 
-        internal fun row(s: IracingSample, utcMicros: Long): DoubleArray = doubleArrayOf(
+        internal fun row(s: IracingSample, utcMicros: Long, placement: TrackPlacement? = null): DoubleArray {
+            val at = if (s.hasPosition) placement?.place(s.lat, s.lon) ?: GeoPoint(s.lat, s.lon) else null
+            // VBO's heading is clockwise from north; yaw is anticlockwise from the worked-out frame's east.
+            val worked = QuarterTurn - Math.toDegrees(s.yaw)
+            val heading = if (worked.isFinite()) placement?.heading(worked) ?: ((worked % FullTurn + FullTurn) % FullTurn) else 0.0
+            return values(s, utcMicros, at, heading)
+        }
+
+        private fun values(s: IracingSample, utcMicros: Long, at: GeoPoint?, heading: Double) = doubleArrayOf(
             VboFile.SimSatellites.toDouble(),
             utcMicros * MillisPerMicro,
-            if (s.hasPosition) s.lat else 0.0,
-            if (s.hasPosition) s.lon else 0.0,
+            at?.lat ?: 0.0,
+            at?.lon ?: 0.0,
             (s.speedMs * KmhPerMs).orZero(),
-            Math.toDegrees(s.yaw).orZero(),
+            heading,
             (s.throttle * Percent).orZero(),
             (s.brake * Percent).orZero(),
             Math.toDegrees(s.steeringRad).orZero(),
@@ -131,13 +148,15 @@ class LiveVbo(file: File, facts: SessionFacts, startUtcMillis: Long) : Closeable
         )
 
         /** "iRacing", the track and the car, then the facts as "Key: value" lines [SessionFacts.of] reads. */
-        fun comments(facts: SessionFacts): List<String> = VboFile.comments(facts) + listOfNotNull(
+        fun comments(facts: SessionFacts, placement: TrackPlacement? = null): List<String> = VboFile.comments(facts) + listOfNotNull(
+            placement?.let(VboFile::placementComment),
             facts.trackName?.let { "TrackName: $it" },
             facts.trackDisplayName?.let { "TrackDisplayName: $it" },
             facts.trackConfigName?.let { "TrackConfigName: $it" },
             facts.trackId?.let { "TrackID: $it" },
             facts.trackLatitude?.let { String.format(Locale.ROOT, "TrackLatitude: %.6f m", it) },
             facts.trackLongitude?.let { String.format(Locale.ROOT, "TrackLongitude: %.6f m", it) },
+            facts.trackNorthOffset?.let { String.format(Locale.ROOT, "TrackNorthOffset: %.4f rad", it) },
         ) + (facts.carName?.let { listOf("DriverCarIdx: 0", "CarIdx: 0", "CarScreenName: $it") } ?: emptyList())
 
         /** Whether [file] is a live drive this app wrote (it has the raw channels to replay). */

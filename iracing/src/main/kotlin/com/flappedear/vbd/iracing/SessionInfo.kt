@@ -13,6 +13,11 @@ data class SessionFacts(
     val trackLatitude: Double?,
     val trackLongitude: Double?,
     val carName: String?,
+    /**
+     * How the track's own frame is turned against north, rad (FBBD-536): positions worked out from Yaw
+     * lie turned by a quarter turn less than this, anticlockwise, against the map.
+     */
+    val trackNorthOffset: Double? = null,
 ) {
     companion object {
         private val Number = Regex("""-?\d+(?:\.\d+)?""")
@@ -38,6 +43,7 @@ data class SessionFacts(
                 trackLatitude = number("TrackLatitude"),
                 trackLongitude = number("TrackLongitude"),
                 carName = carName,
+                trackNorthOffset = number("TrackNorthOffset"),
             )
         }
     }

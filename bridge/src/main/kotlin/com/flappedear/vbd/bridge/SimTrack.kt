@@ -32,6 +32,14 @@ object SimTracks {
     }
 
     /**
+     * The layout ([id]) of a BetterDriver track id: "ir-413" for "ir-413-f4" (FBBD-536). Null for an id
+     * not made from iRacing's track id, which cannot be told from the car after it.
+     */
+    fun layoutOf(trackId: String): String? = LayoutId.find(trackId)?.value
+
+    private val LayoutId = Regex("""^ir-\d+(?=-|$)""")
+
+    /**
      * The id of the BetterDriver track the coach learns at: [facts]' track and car (FBBD-499), since
      * braking points and speeds belong to a car. The layout ([id]) is shared by every car.
      */

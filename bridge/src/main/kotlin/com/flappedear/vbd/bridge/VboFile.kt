@@ -104,4 +104,17 @@ object VboFile {
             ),
         )
     }
+
+    /** What the file's comments say about its positions, placed by [p]. */
+    fun placementComment(p: TrackPlacement): String = if (p.measured) {
+        String.format(
+            java.util.Locale.ROOT, "Positions: simulator, placed on the real track from %s (turned %.1f deg, moved %.0f m E %.0f m N, %.1f m rms)",
+            p.source, Math.toDegrees(p.rotationRad), p.east, p.north, p.rmsMeters,
+        )
+    } else {
+        String.format(
+            java.util.Locale.ROOT, "Positions: simulator, turned %.1f deg by the track's north; the start/finish line at iRacing's track centre, not measured",
+            Math.toDegrees(p.rotationRad),
+        )
+    }
 }

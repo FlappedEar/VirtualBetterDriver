@@ -25,8 +25,9 @@ import kotlin.math.sin
  * place across the track, which the model line's corridor and offsets are made of.
  *
  * The positions are true to the track's shape, not to its real place: they are turned against the
- * real map by however iRacing's yaw is measured. One track always gets the same turn, so its sessions
- * compare with each other.
+ * real map by however iRacing's yaw is measured (the track's TrackNorthOffset), and the line is at the
+ * track's anchor. One track always gets the same turn, so its sessions compare with each other; its
+ * VBO files are placed on the real track ([TrackPlacement], FBBD-536).
  */
 class DeadReckoning(
     anchor: GeoPoint,
