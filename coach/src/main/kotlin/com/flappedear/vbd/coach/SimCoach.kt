@@ -36,7 +36,7 @@ class SimCoach(
 
     private val run = CoachRun(
         sessionId, settings, store.folders, store.references, voice, now, System::currentTimeMillis,
-        { queued(it) }, report, onStatus,
+        { queued(it) }, report, onStatus = onStatus,
     )
 
     /** Whether the track has been handed over: one track per session. */
