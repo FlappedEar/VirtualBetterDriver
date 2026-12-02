@@ -368,12 +368,15 @@ internal class AnalysisPanel(private val onExport: (id: String, track: String?) 
         border = pad(3, 0)
         add(label("okr. ${c.lap}", 12, muted).apply { preferredSize = Dimension(52, preferredSize.height) }, BorderLayout.WEST)
         add(text(c.text, 13))
-        val (verdict, color) = when (c.improved) {
-            true -> "lepiej${c.gain?.let { " $it" }.orEmpty()}" to mint
-            false -> "bez poprawy${c.gain?.let { " $it" }.orEmpty()}" to coral
-            null -> "nie sprawdzono" to muted
+        // Whether the cue was done, and the corner's time apart from it (FBBD-530).
+        val color = when (c.improved) {
+            true -> mint
+            false -> coral
+            null -> muted
         }
-        add(label(verdict, 12, color, true).apply { horizontalAlignment = SwingConstants.RIGHT }, BorderLayout.EAST)
+        if (c.verdict.isNotEmpty()) {
+            add(label(c.verdict, 12, color, true).apply { horizontalAlignment = SwingConstants.RIGHT }, BorderLayout.EAST)
+        }
         maximumSize = Dimension(Int.MAX_VALUE, Int.MAX_VALUE)
     }
 }

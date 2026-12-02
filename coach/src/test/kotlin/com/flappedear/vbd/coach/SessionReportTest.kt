@@ -5,8 +5,11 @@ import com.flappedear.betterdriver.analysis.focus.FocusMetric
 import com.flappedear.betterdriver.coach.CoachLanguage
 import com.flappedear.betterdriver.coach.CoachSettings
 import com.flappedear.betterdriver.coach.CoachVoiceOut
+import com.flappedear.betterdriver.coach.Cue
+import com.flappedear.betterdriver.coach.CueKind
 import com.flappedear.betterdriver.coach.CueSound
 import com.flappedear.betterdriver.coach.CueSoundStart
+import com.flappedear.betterdriver.coach.ReviewedCue
 import com.flappedear.betterdriver.coach.Verbosity
 import com.flappedear.betterdriver.recorder.Confidence
 import com.flappedear.betterdriver.transfer.foreign.SessionImport
@@ -78,6 +81,18 @@ class SessionReportTest {
             "100\tcue\tseq=1 kind=Brake text=Zakręt 1\n300\tsession\tS2\n300\tidentity\tr1, 14 corners\n",
         )
         assertEquals(listOf("cue"), SessionReports.coachEvents(dir, "S2").map { it.kind })
+    }
+
+    @Test
+    fun `a cue's corner time is said as quicker or slower, not as a bare sign`() {
+        assertEquals("zakręt 1.48 s szybciej", SessionReports.cornerGain(1_480_000))
+        assertEquals("zakręt 0.20 s wolniej", SessionReports.cornerGain(-200_000))
+    }
+
+    @Test
+    fun `a lap time has no verdict and a corner cue not driven again is not checked`() {
+        assertEquals("", SessionReports.cueVerdict(ReviewedCue(Cue(1, 0, 2, CueKind.LapTime, "plus 5 sekund"), null)))
+        assertEquals("nie sprawdzono", SessionReports.cueVerdict(ReviewedCue(Cue(2, 0, 5, CueKind.Corner, "Piątka"), null)))
     }
 
     @Test
