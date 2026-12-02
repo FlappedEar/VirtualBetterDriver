@@ -12,6 +12,7 @@ import com.flappedear.betterdriver.analysis.summary.SessionProgress
 import com.flappedear.betterdriver.analysis.summary.quicker
 import com.flappedear.betterdriver.analysis.summary.readEarlierSessions
 import com.flappedear.betterdriver.analysis.summary.slower
+import com.flappedear.betterdriver.coach.CoachedTakeaways
 import com.flappedear.betterdriver.coach.CueKind
 import com.flappedear.betterdriver.coach.CueReview
 import com.flappedear.betterdriver.coach.ReviewedCue
@@ -61,6 +62,8 @@ data class SessionReport(
     val cueSummary: String,
     /** Why there is no analysis of laps (no track, no whole lap), or null. */
     val note: String?,
+    /** What to take away from the drive, corner by corner (FBBD-531); null without corners. */
+    val lessons: DriveLessons? = null,
 )
 
 /** A session's [report], with its analysis kept for lap comparisons. */
@@ -107,7 +110,16 @@ object SessionReports {
         }
         val events = data.events + coachEvents(store.coachLogDir, id)
         val screen = runCatching { reviewed.defaultScreen() }.getOrNull()
-        return ReviewedReport(report(data, reviewed, screen, progress, reviewed.focusPlan, CueReview.of(events)), reviewed) {
+        val made = report(data, reviewed, screen, progress, reviewed.focusPlan, CueReview.of(events))
+        // The coach's cues on the corners they were about, by when each was driven (FBBD-531): the
+        // events and the samples share the session clock, the analysis counts from the first sample.
+        val lessons = runCatching {
+            reviewed.takeaways?.let { t ->
+                val origin = data.sampleSets.minOfOrNull { it.tMicros } ?: 0L
+                Takeaways.of(CoachedTakeaways.of(t, events, origin), made.bestLapSeconds, made.theoreticalBestSeconds)
+            }
+        }.getOrNull()
+        return ReviewedReport(made.copy(lessons = lessons), reviewed) {
             LapStudies.of(data, tracks)
         }
     }
