@@ -108,11 +108,11 @@ private fun printStatus(): (CoachStatus) -> Unit {
     }
 }
 
-/** `vbd coach`: coaches every iRacing session live and records it, until Enter or Ctrl+C. */
+/** `vbd coach`: coaches every iRacing or Assetto Corsa session live and records it, until Enter or Ctrl+C. */
 internal fun coach(args: List<String>): Int {
     val o = CoachOptions(args)
     if (!LiveTelemetry.supported) {
-        System.err.println("the live coach needs Windows with iRacing")
+        System.err.println("the live coach needs Windows with iRacing or Assetto Corsa")
         return 1
     }
     val store = SimStore(o.data)

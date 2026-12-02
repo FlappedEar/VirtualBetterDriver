@@ -13,8 +13,17 @@ data class SessionFacts(
     val trackLatitude: Double?,
     val trackLongitude: Double?,
     val carName: String?,
+    /**
+     * Which sim the session is from (FBBD-535): [Iracing], or [AssettoCorsa]; it starts every track id.
+     * iRacing's YAML has no such key; a live drive's VBO file of another sim keeps it as "VbdSim".
+     */
+    val sim: String = Iracing,
 ) {
     companion object {
+        const val Iracing = "ir"
+        const val AssettoCorsa = "ac"
+        const val SimKey = "VbdSim"
+
         private val Number = Regex("""-?\d+(?:\.\d+)?""")
 
         fun of(yaml: String): SessionFacts {
@@ -38,6 +47,7 @@ data class SessionFacts(
                 trackLatitude = number("TrackLatitude"),
                 trackLongitude = number("TrackLongitude"),
                 carName = carName,
+                sim = value(SimKey) ?: Iracing,
             )
         }
     }
