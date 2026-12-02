@@ -145,13 +145,15 @@ class LiveLoop(
         private var lastPacket = Int.MIN_VALUE
         private var movedAt = System.nanoTime()
 
-        /** When the drive was paused or replayed (FBBD-537), and how long it was in all: not driving time. */
+        /**
+         * When the drive was paused or replayed (FBBD-537). The drive's clock runs on through it, as the coach's
+         * and the voice's real-time clock does ([Drive.now]); the gap in the session marks it as not driven.
+         */
         private var stoppedAt: Long? = null
-        private var stoppedNanos = 0L
         private var checkedAt = 0L
 
-        /** The drive's clock: seconds driven since it began, pauses and replays left out. */
-        private fun clock(now: Long) = (now - t0 - stoppedNanos) / NanosPerSecond
+        /** The drive's clock: seconds since it began. */
+        private fun clock(now: Long) = (now - t0) / NanosPerSecond
 
         fun run(stop: () -> Boolean) {
             try {
@@ -192,7 +194,6 @@ class LiveLoop(
                         if (gone) return
                         continue
                     }
-                    stoppedAt?.let { stoppedNanos += now - it }
                     stoppedAt = null
                     val k = Triple(f.static.track + "/" + f.static.trackConfiguration, f.static.carModel, g.session)
                     if (drive != null && (k != key || g.completedLaps < laps)) end()
@@ -200,7 +201,6 @@ class LiveLoop(
                     if (drive == null) {
                         key = k
                         t0 = now
-                        stoppedNanos = 0L
                         val facts = AcSamples.facts(f.static)
                         val utc0 = System.currentTimeMillis() * MicrosPerMilli
                         drive = begin(facts) { t -> utc0 + (t * MicrosPerSecond).toLong() }
