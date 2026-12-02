@@ -97,16 +97,30 @@ class SimCoach(
     private fun mapLayout(track: Track) {
         val layout = layoutId ?: return
         try {
-            val venue = venues.refresh(layout, track, System.currentTimeMillis())
+            val map = venues.refresh(layout, track, System.currentTimeMillis())
+            val venue = map.venue
             val text = if (venue == null) {
-                "no venue map: too few whole laps at the layout"
+                "no venue map: ${map.edges}"
             } else {
-                "venue=${venue.id} geometry=${venue.geometryVersion} edges=driven"
+                "venue=${venue.id} geometry=${venue.geometryVersion} edges=${map.edges}"
             }
             report(now(), ModelMapEvent, text)
+            // Satellite tiles for the next drive's map, off the coach's thread (FBBD-529).
+            val m = model
+            if (map.missing.isNotEmpty() && m != null) m.execute { fetchTiles(map) }
         } catch (e: Exception) {
             report(now(), ModelMapEvent, "venue map not made: ${e.message}")
         }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // A tile that cannot be had leaves the driven edges; the coach goes on.
+    private fun fetchTiles(map: SimVenues.LayoutMap) {
+        val text = try {
+            "fetched ${venues.fetch(map.missing)} of ${map.missing.size} tiles, used from the next drive"
+        } catch (e: Exception) {
+            "tiles not fetched: ${e.message}"
+        }
+        queued { report(now(), ModelImageryEvent, text) }
     }
 
     @Suppress("TooGenericExceptionCaught") // A coach failure is logged in the session and never ends coaching.
@@ -126,6 +140,9 @@ class SimCoach(
 
         /** The coach event that says which venue map the model line has in this drive. */
         const val ModelMapEvent = "coach_model_map"
+
+        /** The coach event that says how the satellite tiles for the layout's map were fetched. */
+        const val ModelImageryEvent = "coach_model_imagery"
 
         /** The store's coach folders, with layout [layoutId]'s own venue folder ([SimVenues.dir]). */
         fun folders(store: SimStore, layoutId: String?): CoachFolders {

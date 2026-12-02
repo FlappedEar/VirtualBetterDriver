@@ -64,6 +64,16 @@ DriverInfo:
         return -half + d to -Radius
     }
 
+    /** How far the place at [lat], [lon] is from the oval's centre line, in metres. */
+    fun fromCentre(lat: Double, lon: Double): Double {
+        val y = (lat - Lat0) * MetersPerDegLat
+        val x = (lon - Lon0) * MetersPerDegLat * cos(Math.toRadians(Lat0))
+        val half = Straight / 2
+        if (kotlin.math.abs(x) <= half) return kotlin.math.abs(kotlin.math.abs(y) - Radius)
+        val cx = if (x > 0) half else -half
+        return kotlin.math.abs(kotlin.math.hypot(x - cx, y) - Radius)
+    }
+
     /** Where along its straight [s] is, or null in a hairpin: metres from its start and to its end. */
     private fun onStraight(s: Double): Pair<Double, Double>? {
         val half = Straight / 2
