@@ -1,6 +1,7 @@
 package com.flappedear.vbd.coach
 
 import com.flappedear.betterdriver.coach.CoachFix
+import com.flappedear.betterdriver.coach.CoachFolders
 import com.flappedear.betterdriver.coach.CoachRun
 import com.flappedear.betterdriver.coach.CoachSettings
 import com.flappedear.betterdriver.coach.CoachStatus
@@ -19,6 +20,11 @@ import java.util.concurrent.TimeUnit
  *
  * [path] is the way most cues are said, which they are timed for: "clip" from pre-rendered clips,
  * "live" from text-to-speech; [output] names the audio output.
+ *
+ * The model line (FBBD-509, FBBD-521) runs at layout [layoutId] (SimTracks.id) when there is one: its
+ * sums on a thread of their own, its venue map made from the layout's laps ([SimVenues]) when the
+ * track is known. It observes: its events go to [report] and nothing is said (CoachSettings.modelVoice
+ * is off), until real laps have shown its advice holds.
  */
 @Suppress("LongParameterList") // What one coached session needs, one parameter each.
 class SimCoach(
@@ -26,17 +32,26 @@ class SimCoach(
     settings: CoachSettings,
     store: SimStore,
     voice: CoachVoiceOut,
-    now: () -> Long,
+    private val now: () -> Long,
     path: String,
     output: String,
-    report: (tMicros: Long, kind: String, text: String) -> Unit,
+    private val report: (tMicros: Long, kind: String, text: String) -> Unit,
     onStatus: (CoachStatus) -> Unit = {},
+    private val layoutId: String? = null,
 ) : AutoCloseable {
     private val thread: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "coach").apply { isDaemon = true } }
 
+    /** The model line's sums, one lap after another, never on the coach's thread (FBBD-514). */
+    private val model: ExecutorService? = layoutId?.let {
+        Executors.newSingleThreadExecutor { r -> Thread(r, "model").apply { isDaemon = true } }
+    }
+
+    private val venues = SimVenues(store)
+
     private val run = CoachRun(
-        sessionId, settings, store.folders, store.references, voice, now, System::currentTimeMillis,
-        { queued(it) }, report, onStatus = onStatus,
+        sessionId, settings, folders(store, layoutId), store.references, voice, now, System::currentTimeMillis,
+        { queued(it) }, report, background = model?.let { m -> { work: () -> Unit -> m.execute(work) } },
+        onStatus = onStatus,
     )
 
     /** Whether the track has been handed over: one track per session. */
@@ -51,7 +66,10 @@ class SimCoach(
     fun start(track: Track) {
         if (started) return
         started = true
-        queued { run.start(track) }
+        queued {
+            mapLayout(track)
+            run.start(track)
+        }
     }
 
     /** A fix of the session, in order; never blocks. Fixes before [start] are not the coach's business. */
@@ -67,6 +85,28 @@ class SimCoach(
     override fun close() {
         thread.shutdown()
         thread.awaitTermination(CloseSeconds, TimeUnit.SECONDS)
+        model?.shutdownNow()
+    }
+
+    /**
+     * The layout's venue map, made again from its laps when a drive is newer (FBBD-521), before the
+     * coach starts so that the model line finds it. A map that cannot be made leaves the model line
+     * off for this drive; the coach goes on.
+     */
+    @Suppress("TooGenericExceptionCaught") // Whatever the making throws, the coach starts without the map.
+    private fun mapLayout(track: Track) {
+        val layout = layoutId ?: return
+        try {
+            val venue = venues.refresh(layout, track, System.currentTimeMillis())
+            val text = if (venue == null) {
+                "no venue map: too few whole laps at the layout"
+            } else {
+                "venue=${venue.id} geometry=${venue.geometryVersion} edges=driven"
+            }
+            report(now(), ModelMapEvent, text)
+        } catch (e: Exception) {
+            report(now(), ModelMapEvent, "venue map not made: ${e.message}")
+        }
     }
 
     @Suppress("TooGenericExceptionCaught") // A coach failure is logged in the session and never ends coaching.
@@ -83,5 +123,15 @@ class SimCoach(
 
     private companion object {
         const val CloseSeconds = 5L
+
+        /** The coach event that says which venue map the model line has in this drive. */
+        const val ModelMapEvent = "coach_model_map"
+
+        /** The store's coach folders, with layout [layoutId]'s own venue folder ([SimVenues.dir]). */
+        fun folders(store: SimStore, layoutId: String?): CoachFolders {
+            val f = store.folders
+            val venues = layoutId?.let { SimVenues(store).dir(it).path }.orEmpty()
+            return CoachFolders(f.sessions, f.picks, f.focus, f.lines, f.days, venues)
+        }
     }
 }

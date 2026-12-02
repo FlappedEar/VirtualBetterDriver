@@ -110,6 +110,29 @@ class SimSessionTest {
     }
 
     @Test
+    fun `the model line observes at a layout with laps - its map made from them`() {
+        val store = SimStore(dir)
+        val first = drive(store, laps = 4, day = 0, voice = Heard())
+        assertNotNull(first.finish())
+        val none = File(store.coachLogDir, "${first.id}.log").readLines().filter { "coach_model_map" in it }
+        assertTrue(none.single().endsWith("no venue map: too few whole laps at the layout"), "$none")
+        Thread.sleep(1_100) // Drive ids are to the second.
+        val d = drive(store, laps = 4, day = 1, voice = Heard())
+        assertNotNull(d.finish())
+        val map = File(store.coachLogDir, "${d.id}.log").readLines().filter { "coach_model_map" in it }
+        assertTrue(map.single().contains("venue=sim-ir-4242 ") && map.single().endsWith("edges=driven"), "$map")
+        val venues = SimVenues(store).dir("ir-4242")
+        assertEquals(1, venues.listFiles()!!.count { it.name.endsWith(".venue.json") }, "one map, in the layout's own folder")
+        // A replay of an older drive, added later, still makes the map again (Codex review of #22).
+        val track = store.tracks.all().first()
+        val made = assertNotNull(SimVenues(store).refresh("ir-4242", track, 0L))
+        assertNotNull(drive(store, laps = 4, day = -5).finish())
+        val again = assertNotNull(SimVenues(store).refresh("ir-4242", track, 1L))
+        assertEquals(0L, made.createdUtcMillis)
+        assertEquals(1L, again.createdUtcMillis, "made again, not the kept map")
+    }
+
+    @Test
     fun `a kept drive gives the track its corner numbers - the next drive's coach says them`() {
         val store = SimStore(dir)
         val made = assertNotNull(drive(store, laps = 4, day = 0).finish())
