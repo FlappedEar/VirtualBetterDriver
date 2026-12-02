@@ -122,7 +122,14 @@ class SimSessionTest {
         val map = File(store.coachLogDir, "${d.id}.log").readLines().filter { "coach_model_map" in it }
         assertTrue(map.single().contains("venue=sim-ir-4242 ") && map.single().endsWith("edges=driven"), "$map")
         val venues = SimVenues(store).dir("ir-4242")
-        assertEquals(1, venues.listFiles()!!.size, "one map, in the layout's own folder")
+        assertEquals(1, venues.listFiles()!!.count { it.name.endsWith(".venue.json") }, "one map, in the layout's own folder")
+        // A replay of an older drive, added later, still makes the map again (Codex review of #22).
+        val track = store.tracks.all().first()
+        val made = assertNotNull(SimVenues(store).refresh("ir-4242", track, 0L))
+        assertNotNull(drive(store, laps = 4, day = -5).finish())
+        val again = assertNotNull(SimVenues(store).refresh("ir-4242", track, 1L))
+        assertEquals(0L, made.createdUtcMillis)
+        assertEquals(1L, again.createdUtcMillis, "made again, not the kept map")
     }
 
     @Test

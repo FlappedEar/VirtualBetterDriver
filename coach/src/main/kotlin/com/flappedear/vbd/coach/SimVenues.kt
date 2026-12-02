@@ -23,8 +23,8 @@ import java.io.File
  * to drive. Laps share one frame at a layout, the track's kept path (FBBD-499).
  *
  * Each layout has a folder of its own ([dir]), so the coach finds that layout's map and never the
- * map of another layout at the same place. The map is made again when a session at the layout is
- * newer than it: each drive can widen it.
+ * map of another layout at the same place. The map is made again when the store's sessions are not
+ * those it was made from: each drive, replay or import can widen it.
  */
 class SimVenues(private val store: SimStore) {
     /** The venue folder of layout [layoutId] (SimTracks.id), as the coach's CoachFolders.venues. */
@@ -32,7 +32,7 @@ class SimVenues(private val store: SimStore) {
 
     /**
      * The map of layout [layoutId], where [track] (the car's own at the layout) is: the one kept, or
-     * made again from the laps of the layout's sessions when one is newer, and kept. Null when the
+     * made again from the laps of the layout's sessions when sessions were added or deleted since, and kept. Null when the
      * layout has too few whole laps; a kept map that is out of date is then removed, never used.
      * Reads whole sessions: off the drive's thread.
      */
@@ -43,7 +43,13 @@ class SimVenues(private val store: SimStore) {
         val tracks = store.tracks.all().filter { it.id == layoutId || it.id.startsWith("$layoutId-") }
         val ids = tracks.map { it.id }.toSet()
         val sessions = store.sessions.list().filter { it.state != SessionState.RECORDING }
-        if (kept != null && sessions.none { it.info.startUtcMillis > kept.createdUtcMillis }) return kept
+        // The sessions the map was made from, by id: a replay or import keeps its own old start time,
+        // so times cannot tell a session added since (Codex review of #22); a session deleted counts too.
+        val seenFile = File(folder, SeenFile)
+        val seen = sessions.map { it.id }.sorted().joinToString("\n")
+        val same = runCatching { seenFile.readText() }.getOrNull() == seen
+        if (same && kept != null) return kept
+        if (same && kept == null && seenFile.isFile) return null
         val origin = track.startFinish?.left ?: return null
         val frame = LocalFrame(origin)
         val laps = ArrayList<Pair<Long, List<Xy>>>()
@@ -72,6 +78,8 @@ class SimVenues(private val store: SimStore) {
         }
         folder.listFiles()?.forEach { it.delete() }
         if (made != null) venues.save(made)
+        folder.mkdirs()
+        seenFile.writeText(seen)
         return made
     }
 
@@ -79,6 +87,9 @@ class SimVenues(private val store: SimStore) {
 
     private companion object {
         const val Provider = "driven laps (VirtualBetterDriver)"
+
+        /** The ids of the sessions the map was last made from, one a line. */
+        const val SeenFile = "sessions.seen"
 
         /** The stations of the map: [venueFromLaps]' default spacing. */
         const val ResolutionMeters = 2.0
