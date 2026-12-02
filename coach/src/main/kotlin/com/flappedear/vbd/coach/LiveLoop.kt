@@ -144,7 +144,8 @@ class LiveLoop(
      * leaving to the menu ends it, a pause or a replay does not.
      */
     private inner class AcFollow(private val ac: AcLive) {
-        private val samples = AcSamples()
+        /** Made again for every drive, so each finds the game's line again (FBBD-538). */
+        private var samples = AcSamples()
         private var key: Triple<String, String, Int>? = null
         private var laps = -1
         private var t0 = 0L
@@ -207,12 +208,16 @@ class LiveLoop(
                     if (drive == null) {
                         key = k
                         t0 = now
+                        samples = AcSamples()
                         val facts = AcSamples.facts(f.static)
                         val utc0 = System.currentTimeMillis() * MicrosPerMilli
                         drive = begin(facts) { t -> utc0 + (t * MicrosPerSecond).toLong() }
                         status(AcPositionsStatus)
                     }
-                    drive?.sample(samples.sample(f, clock(now)))
+                    val sample = samples.sample(f, clock(now))
+                    // The game's own start/finish line, before the sample past it (FBBD-538).
+                    samples.takeLine()?.let { drive?.knownLine(it) }
+                    drive?.sample(sample)
                 }
             } finally {
                 end()
