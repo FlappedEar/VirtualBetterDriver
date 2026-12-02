@@ -3,10 +3,12 @@ package com.flappedear.vbd.bridge
 import com.flappedear.betterdriver.timing.geo.GeoPoint
 import com.flappedear.betterdriver.timing.geo.LocalFrame
 import com.flappedear.betterdriver.timing.geo.Xy
+import com.flappedear.betterdriver.timing.track.TrackLine
 import com.flappedear.vbd.assettocorsa.AcFrame
 import com.flappedear.vbd.assettocorsa.AcStatic
 import com.flappedear.vbd.assettocorsa.AcStatus
 import com.flappedear.vbd.iracing.SessionFacts
+import kotlin.math.floor
 
 /**
  * Assetto Corsa's pages as the bridge's samples (FBBD-535), so the session, the coach and the VBO files
@@ -41,8 +43,47 @@ class AcSamples(
 
     private val frame = LocalFrame(anchor)
 
+    /**
+     * Where the game's timing line is along its spline (0..1), once it counted a lap (FBBD-538). The spline
+     * does not start there: at Silesia Ring a lap begins at 0.203, so lap distance from the spline's 0 put
+     * the coach's line some 700 m on, and its laps and lap times were not the game's.
+     */
+    private var lineAt: Double? = null
+    private var lastLaps: Int? = null
+    private var previous: IracingSample? = null
+    private var previousPos = Double.NaN
+    private var line: TrackLine? = null
+    private var lineGiven = false
+
+    /** The game's start/finish line, once, when the car first drove over it: for the drive to keep. */
+    fun takeLine(): TrackLine? = line?.takeIf { !lineGiven }?.also { lineGiven = true }
+
     /** [f] at [sessionTime], seconds on the drive's own clock (Assetto Corsa's pages have none). */
     fun sample(f: AcFrame, sessionTime: Double): IracingSample {
+        val g = f.graphics
+        val counted = lastLaps?.let { g.completedLaps == it + 1 } == true
+        lastLaps = g.completedLaps
+        if (counted && g.normalizedCarPosition.isFinite()) lineAt = g.normalizedCarPosition
+        val s = read(f, sessionTime)
+        val before = previous
+        val length = f.static.trackSplineLength
+        if (counted && line == null && before != null && length > 0) {
+            // The sample before, a moment before the line: its distance from the line just found.
+            val back = before.copy(lapDist = along(previousPos, length))
+            line = SimTracks.crossing(back, s)
+        }
+        previous = s
+        previousPos = g.normalizedCarPosition
+        return s
+    }
+
+    /** Metres from the game's timing line to spline position [pos] (from the spline's 0 until it is known). */
+    private fun along(pos: Double, length: Double): Double {
+        val d = pos - (lineAt ?: 0.0)
+        return (d - floor(d)) * length
+    }
+
+    private fun read(f: AcFrame, sessionTime: Double): IracingSample {
         val g = f.graphics
         val p = f.physics
         val placed = g.x.isFinite() && g.z.isFinite() && !(g.x == 0.0 && g.y == 0.0 && g.z == 0.0)
@@ -63,7 +104,7 @@ class AcSamples(
             // AC counts 0 reverse, 1 neutral; iRacing -1 and 0.
             gear = (p.gear - 1).toDouble(),
             lap = g.completedLaps.toDouble(),
-            lapDist = if (splineLength > 0) g.normalizedCarPosition * splineLength else Double.NaN,
+            lapDist = if (splineLength > 0) along(g.normalizedCarPosition, splineLength) else Double.NaN,
             longAccel = p.longitudinalG * StandardGravity,
             latAccel = p.lateralG * StandardGravity,
             onTrack = g.status == AcStatus.Live,

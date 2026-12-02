@@ -11,14 +11,15 @@ import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AcSamplesTest {
     private val static = AcStatic("1.7", "1.16", "ks_mazda_mx5_cup", "ks_brands_hatch", "indy", 1929.0)
 
-    private fun frame(x: Double, z: Double, pos: Double, status: AcStatus = AcStatus.Live, pitLane: Boolean = false) = AcFrame(
+    private fun frame(x: Double, z: Double, pos: Double, status: AcStatus = AcStatus.Live, pitLane: Boolean = false, laps: Int = 2) = AcFrame(
         AcPhysics(1, gas = 0.8, brake = 0.1, gear = 3, rpm = 7000.0, steerAngle = 0.2, speedKmh = 144.0, lateralG = 1.0, longitudinalG = -0.5, heading = 0.3),
-        AcGraphics(1, status, 0, completedLaps = 2, currentLapMillis = 0, isInPit = false, normalizedCarPosition = pos, x = x, y = 12.0, z = z, isInPitLane = pitLane),
+        AcGraphics(1, status, 0, completedLaps = laps, currentLapMillis = 0, isInPit = false, normalizedCarPosition = pos, x = x, y = 12.0, z = z, isInPitLane = pitLane),
         static,
     )
 
@@ -93,5 +94,25 @@ class AcSamplesTest {
         val xy = xz.map { (x, z) -> a.sample(frame(x, z, 0.5), 0.0).let { map.toXy(it.lat, it.lon) } }
         val area = xy.indices.sumOf { i -> xy[i].cross(xy[(i + 1) % xy.size]) } / 2
         assertTrue(area < 0, "clockwise on a map with north up: $area")
+    }
+
+    @Test
+    fun `lap distance and the line are the game's timing line, not the spline's start`() {
+        // As at Silesia Ring (FBBD-538): the game counts a lap at spline position 0.2, not at 0.
+        val a = AcSamples()
+        val before = a.sample(frame(-2.0, 0.0, 0.199, laps = 1), 1.0)
+        assertNull(a.takeLine())
+        assertEquals(0.199 * 1929.0, before.lapDist, 1e-6)
+        val after = a.sample(frame(2.0, 0.0, 0.201, laps = 2), 1.1)
+        assertEquals(0.0, after.lapDist, 1e-6)
+        val line = assertNotNull(a.takeLine())
+        val at = LocalFrame(AcSamples.DefaultAnchor).toXy((line.left.lat + line.right.lat) / 2, (line.left.lon + line.right.lon) / 2)
+        assertEquals(2.0, at.x, 0.01)
+        assertEquals(0.0, at.y, 0.01)
+        assertNull(a.takeLine(), "given once")
+        val later = a.sample(frame(10.0, 0.0, 0.701, laps = 2), 1.2)
+        assertEquals(0.5 * 1929.0, later.lapDist, 1e-6)
+        val past = a.sample(frame(10.0, 0.0, 0.101, laps = 2), 1.3)
+        assertEquals(0.9 * 1929.0, past.lapDist, 1e-6)
     }
 }
