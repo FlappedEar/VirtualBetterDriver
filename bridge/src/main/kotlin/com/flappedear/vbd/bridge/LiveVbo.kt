@@ -79,6 +79,7 @@ class LiveVbo(file: File, facts: SessionFacts, startUtcMillis: Long) : Closeable
 
         /** The columns: BetterDriver's standard ones, the .ibt import's extras, then the raw live channels. */
         val Columns: List<VboColumn> = listOf(
+            VboFile.SatellitesColumn,
             VboColumn("time", "time", "", VboWriter::time),
             VboColumn("latitude", "lat", "", VboWriter::latitude),
             VboColumn("longitude", "long", "", VboWriter::longitude),
@@ -105,6 +106,7 @@ class LiveVbo(file: File, facts: SessionFacts, startUtcMillis: Long) : Closeable
         private fun Double.orZero() = if (isFinite()) this else 0.0
 
         internal fun row(s: IracingSample, utcMicros: Long): DoubleArray = doubleArrayOf(
+            VboFile.SimSatellites.toDouble(),
             utcMicros * MillisPerMicro,
             if (s.hasPosition) s.lat else 0.0,
             if (s.hasPosition) s.lon else 0.0,

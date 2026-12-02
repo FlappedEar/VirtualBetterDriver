@@ -611,6 +611,24 @@ internal class LapStudyPanel(private val reviewed: ReviewedReport) : JPanel(Bord
     private fun defaultLap(best: Int) = laps.withIndex().filter { it.value.counts && it.index != best }
         .minByOrNull { it.value.seconds }?.index ?: laps.indices.firstOrNull { it != best } ?: best
 
+    private var pendingCorner: String? = null
+
+    /**
+     * Shows corner [polishName] ("Zakręt 3", as the summary names it) in close-up, once the laps are worked
+     * out if they are not yet.
+     */
+    fun showCorner(polishName: String) {
+        pendingCorner = polishName
+        applyPending()
+    }
+
+    private fun applyPending() {
+        val name = pendingCorner ?: return
+        val corner = state.study?.corners?.firstOrNull { SessionReports.polishName(it.name) == name } ?: return
+        pendingCorner = null
+        focus(corner)
+    }
+
     /** Shows timed lap [index] against the reference picked. */
     fun select(index: Int) {
         if (index in laps.indices) mineBox.selectedIndex = index
@@ -706,5 +724,6 @@ internal class LapStudyPanel(private val reviewed: ReviewedReport) : JPanel(Bord
         whole.isEnabled = state.focus != null
         state.cursor = null
         state.changed()
+        applyPending()
     }
 }

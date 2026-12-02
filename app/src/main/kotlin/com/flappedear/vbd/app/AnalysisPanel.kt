@@ -234,9 +234,44 @@ internal class AnalysisPanel(private val onExport: (id: String, track: String?) 
     private fun lines(items: List<String>, empty: String) = column().apply {
         if (items.isEmpty()) add(text(empty, 13, muted))
         items.forEach {
-            add(text("•  $it", 13))
+            add(clickable(text("•  $it", 13), cornerIn(it)))
             add(Box.createVerticalStrut(6))
         }
+    }
+
+    /**
+     * [body], opening [corner]'s close-up on the Okrążenia tab when clicked (FBBD-527, Arek: "żeby sobie
+     * podejrzeć to, co podpowiada"); [body] alone when the line names no corner.
+     */
+    private fun clickable(body: JComponent, corner: String?): JComponent {
+        if (corner == null || reviewed?.report?.laps.isNullOrEmpty()) return body
+        val more = label("Pokaż ›", 12, amber, true)
+        val row = panel(BorderLayout(10, 0)).apply {
+            alignmentX = LEFT_ALIGNMENT
+            add(body)
+            add(panel(BorderLayout()).apply { add(more, BorderLayout.NORTH) }, BorderLayout.EAST)
+            toolTipText = "Pokaż $corner na mapie i wykresach"
+        }
+        val open = object : java.awt.event.MouseAdapter() {
+            override fun mouseClicked(e: java.awt.event.MouseEvent) = openCorner(corner)
+            override fun mouseEntered(e: java.awt.event.MouseEvent) {
+                more.foreground = ink
+            }
+            override fun mouseExited(e: java.awt.event.MouseEvent) {
+                more.foreground = amber
+            }
+        }
+        for (c in listOf(row, body, more)) {
+            c.cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
+            c.addMouseListener(open)
+        }
+        return row
+    }
+
+    /** Opens [corner] (its Polish name, "Zakręt 3") in close-up on the Okrążenia tab. */
+    private fun openCorner(corner: String) {
+        showTab(Laps)
+        study?.showCorner(corner)
     }
 
     private fun nextSteps(report: SessionReport) = column().apply {
@@ -251,7 +286,7 @@ internal class AnalysisPanel(private val onExport: (id: String, track: String?) 
                 maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
             })
             add(Box.createVerticalStrut(3))
-            add(text(n.what, 13))
+            add(clickable(text(n.what, 13), cornerIn(n.name) ?: cornerIn(n.what)))
             add(Box.createVerticalStrut(10))
         }
     }
@@ -317,6 +352,11 @@ internal class AnalysisPanel(private val onExport: (id: String, track: String?) 
     private companion object {
         const val Summary = "summary"
         const val Laps = "laps"
+
+        private val CornerName = Regex("""Zakręt(?:y)? \d+(?:–\d+)?""")
+
+        /** The first corner a line of the summary names, as [SessionReports.polishName] writes it. */
+        fun cornerIn(text: String): String? = CornerName.find(text)?.value
     }
 
     private fun cues(report: SessionReport) = column().apply {
