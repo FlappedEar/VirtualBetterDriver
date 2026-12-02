@@ -52,9 +52,9 @@ object VboFile {
         return result
     }
 
-    /** The VBO comment lines of a session at [facts]: "iRacing", the track and the car. */
+    /** The VBO comment lines of a session at [facts]: the sim ("iRacing"), the track and the car. */
     fun comments(facts: SessionFacts): List<String> = listOfNotNull(
-        "iRacing",
+        if (facts.sim == SessionFacts.AssettoCorsa) "Assetto Corsa" else "iRacing",
         SatellitesComment,
         listOfNotNull(facts.trackDisplayName, facts.trackConfigName).joinToString(" - ").ifEmpty { null },
         facts.carName,

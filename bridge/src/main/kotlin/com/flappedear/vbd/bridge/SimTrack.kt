@@ -25,10 +25,13 @@ object SimTracks {
 
     /** The id of [facts]' track: one per iRacing track id, which iRacing gives each layout of a place. */
     fun id(facts: SessionFacts): String {
-        facts.trackId?.let { return "ir-$it" }
-        val name = (facts.trackName ?: facts.trackDisplayName ?: "track")
+        val prefix = facts.sim + "-"
+        facts.trackId?.let { return "$prefix$it" }
+        // Assetto Corsa names a place and its layout apart (FBBD-535); iRacing's id covers both.
+        val layout = facts.trackConfigName?.takeIf { facts.sim != SessionFacts.Iracing && it.isNotBlank() }
+        val name = listOfNotNull(facts.trackName ?: facts.trackDisplayName ?: "track", layout).joinToString("-")
             .lowercase().map { if (it.isLetterOrDigit() && it.code < MaxAscii) it else '-' }.joinToString("")
-        return "ir-" + name.take(Track.MaxIdChars - IdPrefixChars).trim('-').ifEmpty { "track" }
+        return prefix + name.take(Track.MaxIdChars - prefix.length).trim('-').ifEmpty { "track" }
     }
 
     /**
@@ -60,7 +63,7 @@ object SimTracks {
     fun name(facts: SessionFacts): String = listOfNotNull(
         facts.trackDisplayName ?: facts.trackName,
         facts.trackConfigName?.takeIf { it.isNotBlank() },
-    ).joinToString(" - ").ifEmpty { "iRacing track" }.take(Track.MaxNameChars)
+    ).joinToString(" - ").ifEmpty { if (facts.sim == SessionFacts.Iracing) "iRacing track" else "sim track" }.take(Track.MaxNameChars)
 
     /**
      * The start/finish line, if the car crossed it between [before] and [after], two consecutive samples
@@ -98,5 +101,4 @@ object SimTracks {
     )
 
     private const val MaxAscii = 128
-    private const val IdPrefixChars = 3
 }

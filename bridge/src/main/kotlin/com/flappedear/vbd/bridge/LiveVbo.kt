@@ -157,7 +157,9 @@ class LiveVbo(
             facts.trackLatitude?.let { String.format(Locale.ROOT, "TrackLatitude: %.6f m", it) },
             facts.trackLongitude?.let { String.format(Locale.ROOT, "TrackLongitude: %.6f m", it) },
             facts.trackNorthOffset?.let { String.format(Locale.ROOT, "TrackNorthOffset: %.4f rad", it) },
-        ) + (facts.carName?.let { listOf("DriverCarIdx: 0", "CarIdx: 0", "CarScreenName: $it") } ?: emptyList())
+        ) + (facts.carName?.let { listOf("DriverCarIdx: 0", "CarIdx: 0", "CarScreenName: $it") } ?: emptyList()) +
+            // Another sim than iRacing (FBBD-535), so a replay keeps its track ids.
+            listOfNotNull(facts.sim.takeIf { it != SessionFacts.Iracing }?.let { "${SessionFacts.SimKey}: $it" })
 
         /** Whether [file] is a live drive this app wrote (it has the raw channels to replay). */
         fun isLive(file: File): Boolean = runCatching {
