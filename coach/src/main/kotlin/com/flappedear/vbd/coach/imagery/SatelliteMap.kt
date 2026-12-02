@@ -89,7 +89,10 @@ object SatelliteMap {
                 val px = WebMercator.toPx(frame.toGeo(Xy(west + (col + 0.5) * metersPerPixel, y)), zoom)
                 val tx = floor(px.x / tiles.imagePx).toInt()
                 val ty = floor(px.y / tiles.imagePx).toInt()
-                val image = images.getOrPut(TileId(tiles.zoom, tx, ty)) { tiles.cached(TileId(tiles.zoom, tx, ty)) } ?: continue
+                val id = TileId(tiles.zoom, tx, ty)
+                // A tile not on this PC is looked for once, not once a pixel (Codex review of #24).
+                if (id !in images) images[id] = tiles.cached(id)
+                val image = images[id] ?: continue
                 val ix = (px.x - tx * tiles.imagePx).toInt().coerceIn(0, tiles.imagePx - 1)
                 val iy = (px.y - ty * tiles.imagePx).toInt().coerceIn(0, tiles.imagePx - 1)
                 rgb[row * width + col] = image[iy * tiles.imagePx + ix]
