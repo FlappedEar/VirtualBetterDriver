@@ -93,7 +93,8 @@ data class TrackPlacement(
         /**
          * The placement that puts [path] (worked-out, metres around [anchor]) on [real] (lap distance,
          * real position) best: turned and moved, never mirrored or scaled, matched by lap distance.
-         * Null when they share too little of the lap.
+         * Null when they share too little of the lap: matched in fewer than [MinCoveredBins] of the lap's
+         * [CoverageBins] parts, since a short piece fits a turn that a different line through it makes.
          */
         fun fit(anchor: GeoPoint, path: TrackPath, real: List<Pair<Double, GeoPoint>>, source: String = ""): TrackPlacement? {
             val frame = LocalFrame(anchor)
@@ -101,15 +102,19 @@ data class TrackPlacement(
             if (sorted.size < MinPoints) return null
             val dists = DoubleArray(sorted.size) { sorted[it].first }
             val xy = sorted.map { frame.toXy(it.second) }
+            val length = path.dists.last()
+            if (!(length > 0)) return null
+            val covered = BooleanArray(CoverageBins)
             val a = ArrayList<Xy>()
             val b = ArrayList<Xy>()
             for (i in path.dists.indices) {
                 val d = path.dists[i]
                 val at = at(dists, xy, d) ?: continue
                 a += path.points[i]
+                covered[(d / length * CoverageBins).toInt().coerceIn(0, CoverageBins - 1)] = true
                 b += at
             }
-            if (a.size < MinPoints) return null
+            if (a.size < MinPoints || covered.count { it } < MinCoveredBins) return null
             val ca = centroid(a)
             val cb = centroid(b)
             var dot = 0.0
@@ -143,6 +148,10 @@ data class TrackPlacement(
         private fun centroid(p: List<Xy>) = Xy(p.sumOf { it.x } / p.size, p.sumOf { it.y } / p.size)
 
         private const val MinPoints = 20
+
+        /** The lap in this many parts by distance, of which at least [MinCoveredBins] must be matched. */
+        const val CoverageBins = 20
+        const val MinCoveredBins = 18
         private const val MaxGapMeters = 20.0
     }
 }

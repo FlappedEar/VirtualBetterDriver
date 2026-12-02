@@ -131,6 +131,20 @@ class TrackPlacementTest {
     }
 
     @Test
+    fun `a piece of the lap is not enough to place the track`() {
+        // Codex review of #29: 40 m of a 1 km lap fits a turn a different line makes.
+        val dists = DoubleArray(1001) { it.toDouble() }
+        val path = com.flappedear.vbd.bridge.TrackPath(dists, dists.map { Xy(it, 0.0) })
+        val anchor = GeoPoint(47.0, 19.0)
+        val frame = LocalFrame(anchor)
+        fun real(range: IntRange) = range.map { d -> d.toDouble() to frame.toGeo(Xy(d.toDouble(), 2.0 * (d - range.first) / 40)) }
+        assertEquals(null, TrackPlacement.fit(anchor, path, real(500..540)))
+        val whole = assertNotNull(TrackPlacement.fit(anchor, path, (0..1000).map { it.toDouble() to frame.toGeo(Xy(it.toDouble(), 5.0)) }))
+        assertEquals(0.0, whole.rotationRad, 1e-9)
+        assertEquals(5.0, whole.north, 1e-6)
+    }
+
+    @Test
     fun `a session's layout from its track id`() {
         assertEquals("ir-413", com.flappedear.vbd.bridge.SimTracks.layoutOf("ir-413-superformula-lights"))
         assertEquals("ir-413", com.flappedear.vbd.bridge.SimTracks.layoutOf("ir-413"))
