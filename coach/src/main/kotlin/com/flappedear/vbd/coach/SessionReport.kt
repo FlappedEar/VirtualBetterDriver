@@ -64,9 +64,21 @@ data class SessionReport(
 )
 
 /** A session's [report], with its analysis kept for lap comparisons. */
-class ReviewedReport internal constructor(val report: SessionReport, private val reviewed: ReviewedSession) {
+class ReviewedReport internal constructor(
+    val report: SessionReport,
+    private val reviewed: ReviewedSession,
+    studies: () -> LapStudies = { LapStudies(null, null) },
+) {
+    private val studies by lazy(studies)
+
     /** The best lap against timed lap [index] (as [SessionReport.laps]) by distance; null without. */
     fun compare(index: Int): ReviewCompare? = runCatching { reviewed.compare(index) }.getOrNull()
+
+    /**
+     * Timed lap [mine] against timed lap [reference] (FBBD-527): the map, the corner times, the pedals and
+     * the steering wheel. The first call analyses the session again (seconds): never on the UI thread.
+     */
+    fun study(mine: Int, reference: Int): LapStudy? = runCatching { studies.of(mine, reference) }.getOrNull()
 }
 
 object SessionReports {
@@ -95,7 +107,9 @@ object SessionReports {
         }
         val events = data.events + coachEvents(store.coachLogDir, id)
         val screen = runCatching { reviewed.defaultScreen() }.getOrNull()
-        return ReviewedReport(report(data, reviewed, screen, progress, reviewed.focusPlan, CueReview.of(events)), reviewed)
+        return ReviewedReport(report(data, reviewed, screen, progress, reviewed.focusPlan, CueReview.of(events)), reviewed) {
+            LapStudies.of(data, tracks)
+        }
     }
 
     /**

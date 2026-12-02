@@ -115,6 +115,12 @@ class SessionReportTest {
         assertTrue(out.name.endsWith(".vbo") && ':' !in out.name, out.name)
         val written = SessionExport.vbo(store, id, out)
         assertTrue(written.rows > 100, "rows: ${written.rows}")
+        // Racelogic's format (FBBD-533): CRLF lines, every row with satellites (a sim has none to count, said so).
+        val text = out.readText()
+        assertTrue(text.contains("\r\n") && !text.replace("\r\n", "").contains('\n'), "CRLF line endings")
+        assertTrue(com.flappedear.vbd.bridge.VboFile.SatellitesComment in text)
+        val rows = text.substringAfter("[data]").lines().filter { it.isNotBlank() }
+        assertTrue(rows.all { it.startsWith("012 ") }, "row without satellites: ${rows.firstOrNull { !it.startsWith("012 ") }}")
         val other = SimStore(File(dir, "phone"))
         other.stagingDir.mkdirs()
         val again = out.inputStream().use {

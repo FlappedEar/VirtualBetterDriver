@@ -20,6 +20,19 @@ object VboFile {
     private const val Decimals = 3
     private const val MillisPerSecond = 1_000L
 
+    /**
+     * The satellite count every row of a sim VBO file gives (FBBD-533). Racelogic's VBO format starts each row
+     * with the satellites used ("007" in its example); iRacing has no GPS, so there is no count, and a row with
+     * 000 reads as one without a fix. The file's comments say the count is not measured ([SatellitesComment]).
+     */
+    const val SimSatellites = 12
+
+    /** The comment line that says [SimSatellites] is not a measured count. */
+    const val SatellitesComment = "Satellites: 12 in every row, not measured (simulator, no GPS)"
+
+    /** The standard satellites column, first in every VBO file. */
+    val SatellitesColumn = VboColumn("satellites", "sats", "", VboWriter::sats)
+
     fun write(ibt: IbtFile, out: Appendable, import: IbtImport = IbtImport()): IbtImport.Result {
         val points = mutableListOf<ImportPoint>()
         var extras: List<ExtraColumn> = emptyList()
@@ -42,6 +55,7 @@ object VboFile {
     /** The VBO comment lines of a session at [facts]: "iRacing", the track and the car. */
     fun comments(facts: SessionFacts): List<String> = listOfNotNull(
         "iRacing",
+        SatellitesComment,
         listOfNotNull(facts.trackDisplayName, facts.trackConfigName).joinToString(" - ").ifEmpty { null },
         facts.carName,
     )
@@ -60,6 +74,7 @@ object VboFile {
         // Only the channels the file has: a column of NaN would not read back.
         val kept = extras.indices.filter { i -> points.any { it.extras[i].isFinite() } }
         val columns = listOf(
+            SatellitesColumn,
             VboColumn("time", "time", "", VboWriter::time),
             VboColumn("latitude", "lat", "", VboWriter::latitude),
             VboColumn("longitude", "long", "", VboWriter::longitude),
@@ -69,6 +84,7 @@ object VboFile {
         ) + kept.map { i -> extras[i].let { VboColumn(it.name, it.name, it.unit.ifEmpty { "-" }, VboWriter.decimal(Decimals)) } }
         val rows = points.asSequence().map { p ->
             doubleArrayOf(
+                SimSatellites.toDouble(),
                 p.utcMicros * MillisPerMicro,
                 p.lat,
                 p.lon,
