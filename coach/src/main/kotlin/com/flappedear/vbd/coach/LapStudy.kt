@@ -126,8 +126,8 @@ internal fun lapStudy(analysis: SessionAnalysis, session: TelemetrySession, mine
         seconds = laps[i].durationSeconds,
         line = line,
         speed = speedByDistance(session, analysis.traces[i]),
-        throttle = percent(byDistance(throttle, analysis.traces[i])),
-        brake = percent(byDistance(brake, analysis.traces[i])),
+        throttle = byDistance(throttle, analysis.traces[i], scale = percentScale(throttle)),
+        brake = byDistance(brake, analysis.traces[i], scale = percentScale(brake)),
         steering = byDistance(steering, analysis.traces[i]),
         states = analysis.drivingStates.getOrNull(i)?.runs.orEmpty(),
     )
@@ -158,7 +158,12 @@ internal fun lapStudy(analysis: SessionAnalysis, session: TelemetrySession, mine
 
 /** [channel] along a lap's projection, thinned evenly to at most [maxPoints], as the core reads the speed. */
 @Suppress("NestedBlockDepth")
-internal fun byDistance(channel: TelemetryChannel?, trace: List<ProgressSegment>, maxPoints: Int = MaxTracePoints): Trace {
+internal fun byDistance(
+    channel: TelemetryChannel?,
+    trace: List<ProgressSegment>,
+    maxPoints: Int = MaxTracePoints,
+    scale: Double = 1.0,
+): Trace {
     if (channel == null) return emptyList()
     val total = trace.sumOf { it.samples.size }
     val stride = maxOf(1, (total + maxPoints - 1) / maxPoints)
@@ -173,7 +178,7 @@ internal fun byDistance(channel: TelemetryChannel?, trace: List<ProgressSegment>
                 if (run.isNotEmpty()) runs += run
                 run = mutableListOf()
             } else {
-                run += ChartPoint(sample.progressMeters, v)
+                run += ChartPoint(sample.progressMeters, v * scale)
             }
         }
         if (run.isNotEmpty()) runs += run
@@ -181,12 +186,18 @@ internal fun byDistance(channel: TelemetryChannel?, trace: List<ProgressSegment>
     return runs
 }
 
-/** A pedal as 0..100 %: one recorded as 0..1 is scaled up. */
-private fun percent(trace: Trace): Trace {
-    val top = trace.flatten().maxOfOrNull { it.value } ?: return trace
-    if (top > 1.0 + 1e-6) return trace
-    return trace.map { run -> run.map { it.copy(value = it.value * Percent) } }
+/**
+ * What a pedal [channel]'s values are multiplied by to read 0..100 %, decided once for the whole channel so
+ * both laps share a scale: 1 for a channel in "%" (as VBD records them), else 100 when the whole recording
+ * stays within 0..1 (a pedal recorded as a share).
+ */
+internal fun percentScale(channel: TelemetryChannel?): Double {
+    if (channel == null || "%" in channel.unit) return 1.0
+    val top = channel.values.filter { it.isFinite() }.maxOrNull() ?: return 1.0
+    return if (top <= 1.0 + ShareTolerance) Percent else 1.0
 }
+
+private const val ShareTolerance = 1e-6
 
 /** The value of [trace] at [meters], linearly between its points; null off its runs. */
 fun valueAt(trace: Trace, meters: Double): Double? {

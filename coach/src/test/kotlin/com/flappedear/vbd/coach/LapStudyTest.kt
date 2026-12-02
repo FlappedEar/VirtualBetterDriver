@@ -53,6 +53,15 @@ class LapStudyTest {
     }
 
     @Test
+    fun `a pedal in percent is never scaled, a pedal recorded as a share is`() {
+        fun channel(unit: String, vararg v: Double) =
+            com.flappedear.betterdriver.analysis.data.TelemetryChannel("brake", DoubleArray(v.size) { it.toDouble() }, v, unit)
+        assertEquals(1.0, percentScale(channel("%", 0.0, 0.8)), "a light brake in % stays 0.8 %")
+        assertEquals(100.0, percentScale(channel("", 0.0, 0.8, 1.0)))
+        assertEquals(1.0, percentScale(channel("", 0.0, 80.0)))
+    }
+
+    @Test
     fun `a trace read at a distance between its points`() {
         val trace = listOf(listOf(ChartPoint(0.0, 0.0), ChartPoint(10.0, 100.0)), listOf(ChartPoint(20.0, 5.0)))
         assertEquals(50.0, assertNotNull(valueAt(trace, 5.0)), 1e-9)
