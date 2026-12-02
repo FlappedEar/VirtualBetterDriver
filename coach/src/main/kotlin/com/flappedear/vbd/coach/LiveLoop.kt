@@ -42,7 +42,6 @@ class LiveLoop(
             if (live != null) {
                 found = true
                 waiting = false
-                status(IracingFoundStatus)
                 // A header that makes no sense must not end the loop (FBBD-495): say so and open it again.
                 try {
                     live.use { follow(it, stop) }
@@ -74,6 +73,9 @@ class LiveLoop(
         var sessionNum = Double.NaN
         var lastTime = Double.NaN
         var quietSince = System.nanoTime()
+        // Said once the sim is there, not for the memory alone: iRacing's service keeps it while Assetto
+        // Corsa runs, and the status went back and forth between the two every few seconds (FBBD-538).
+        var said = false
         try {
             while (!stop()) {
                 val fresh = live.waitForData(WaitMillis)
@@ -84,6 +86,10 @@ class LiveLoop(
                     // The sim closed: the memory may go with it, so open it again.
                     if (!fresh) return
                     continue
+                }
+                if (!said) {
+                    status(IracingFoundStatus)
+                    said = true
                 }
                 val (tick, row) = live.latest() ?: continue
                 if (tick == lastTick) {
