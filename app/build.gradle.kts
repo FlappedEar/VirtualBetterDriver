@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     implementation(project(":coach"))
+    implementation(project(":iracing"))
     implementation(libs.flatlaf)
 }
 

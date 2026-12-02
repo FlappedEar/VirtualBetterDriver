@@ -10,6 +10,7 @@ import com.flappedear.vbd.coach.SessionReports
 import com.flappedear.vbd.coach.SimStore
 import com.flappedear.vbd.coach.voice.JavaSoundPlayer
 import com.flappedear.vbd.coach.voice.SapiRenderer
+import com.flappedear.vbd.iracing.account.AccountStore
 import com.formdev.flatlaf.FlatDarkLaf
 import java.awt.BorderLayout
 import java.awt.CardLayout
@@ -447,7 +448,23 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
             add(saved)
         }, c.apply { gridx = 1; gridy = 6; insets = Insets(16, 0, 0, 0) })
         form.add(Box.createVerticalGlue(), c.apply { gridy = 7; weighty = 1.0 })
-        return page("Coach", null, Look.card(form, "Ustawienia"))
+        // The iRacing account for track maps from iRacing's data API (FBBD-523, FBBD-522).
+        val account = AccountPanel(
+            AccountStore(java.io.File(engine.store.dir, "iracing-account.dat")), Look.Muted, Look.Good,
+        )
+        val column = JPanel().apply {
+            isOpaque = false
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            add(Look.card(form, "Ustawienia"))
+            add(Box.createVerticalStrut(16))
+            add(Look.card(account, "Konto iRacing (mapy torów)"))
+        }
+        return page("Coach", null, JScrollPane(column).apply {
+            border = null
+            isOpaque = false
+            viewport.isOpaque = false
+            verticalScrollBar.unitIncrement = 16
+        })
     }
 
     private fun refreshSessions() {
