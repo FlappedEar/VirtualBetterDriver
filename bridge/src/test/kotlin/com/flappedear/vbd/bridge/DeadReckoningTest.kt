@@ -76,6 +76,54 @@ class DeadReckoningTest {
         }
     }
 
+    /**
+     * [laps] laps at 40 m/s along the middle and 60 Hz, the car [offset] metres left of the middle at
+     * each lap distance; speed and yaw are those of the path the car really drives.
+     */
+    private fun driveOffset(laps: Int, offset: (lap: Int, dist: Double) -> Double): List<IracingSample> {
+        val dt = 1.0 / 60
+        fun at(n: Int): Xy {
+            val dist = 300 + 40.0 * n * dt
+            val (xy, heading) = pointAt(dist)
+            val off = offset((dist / length).toInt(), dist % length)
+            return xy + Xy(-sin(heading), cos(heading)) * off
+        }
+        return (0 until (laps * length / 40.0 / dt).toInt()).map { n ->
+            val dist = 300 + 40.0 * n * dt
+            val way = at(n + 1) - at(n)
+            val g = frame.toGeo(at(n))
+            IracingSample(
+                sessionTime = n * dt, lat = g.lat, lon = g.lon, alt = 0.0, speedMs = way.length() / dt, throttle = 1.0,
+                brake = 0.0, steeringRad = 0.0, rpm = 9000.0, gear = 5.0, lap = 1.0 + (dist / length).toInt(),
+                lapDist = dist % length, longAccel = 0.0, latAccel = 0.0, onTrack = true, onPitRoad = false,
+                yaw = atan2(way.y, way.x), velocityX = way.length() / dt, velocityY = 0.0,
+            )
+        }
+    }
+
+    @Test
+    fun `a lap driven wider than the reference keeps its place across the track`() {
+        // Laps 0 to 2 on the middle (the out-lap, the reference, one more); lap 3 moves 4 m left over
+        // 100 m at 1000 m and stays there for 400 m, about ten seconds.
+        val offset = { lap: Int, d: Double ->
+            if (lap == 3 && d < 1500) ((d - 1000) / 100).coerceIn(0.0, 1.0) * 4 else 0.0
+        }
+        val dr = DeadReckoning(anchor)
+        val placed = driveOffset(4, offset).map(dr::place)
+        // Worked-out positions are true to the track's shape, not its place: compared with lap 2's.
+        val middle = placed.filter { it.lap.toInt() - 1 == 2 && it.hasPosition }
+        fun xy(s: IracingSample) = frame.toXy(s.lat, s.lon)
+        val wide = placed.filter { it.lap.toInt() - 1 == 3 && it.lapDist in 1150.0..1450.0 }
+        assertTrue(wide.isNotEmpty())
+        for (s in wide) {
+            val m = middle.minBy { abs(it.lapDist - s.lapDist) }
+            val apart = (xy(s) - xy(m)).length()
+            // Most of the 4 m kept ten seconds on (e^(-10/30) of it), not pulled back onto the middle as
+            // the old pull did (under a metre left by here).
+            assertTrue(apart in 2.5..4.5, "at ${s.lapDist}: $apart m from the middle")
+        }
+    }
+
     @Test
     fun `no positions until a whole lap is driven, then positions on every sample`() {
         val dr = DeadReckoning(anchor)

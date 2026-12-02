@@ -8,6 +8,7 @@ import com.flappedear.betterdriver.timing.track.TrackRevision
 import com.flappedear.betterdriver.transfer.foreign.ImportedSession
 import com.flappedear.vbd.bridge.IracingSample
 import com.flappedear.vbd.bridge.LiveVbo
+import com.flappedear.vbd.bridge.SimTracks
 import com.flappedear.vbd.iracing.SessionFacts
 import java.io.File
 import java.io.PrintWriter
@@ -60,7 +61,7 @@ class Drive(
     private var session: SimSession? = null
 
     private val coach: SimCoach? = voice?.takeIf { settings.verbosity != Verbosity.Off }?.let { v ->
-        SimCoach(id, settings, store, v, ::now, path, output, ::report, onStatus)
+        SimCoach(id, settings, store, v, ::now, path, output, ::report, onStatus, SimTracks.id(facts))
     }
 
     init {

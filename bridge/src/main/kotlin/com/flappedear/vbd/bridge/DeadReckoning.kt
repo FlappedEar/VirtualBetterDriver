@@ -20,7 +20,9 @@ import kotlin.math.sin
  * track's later sessions ([TrackPath]), which then have positions from their first sample. From then on the
  * integrated position is drawn gently towards the reference at the same lap distance, so laps line
  * up with each other and cross the same start/finish line; after a break (pits, off track) the car is
- * put back on the reference at its lap distance.
+ * put back on the reference at its lap distance. Along the track it is drawn within seconds; across
+ * it far more slowly (FBBD-521), so a lap driven wider or tighter than the reference keeps its own
+ * place across the track, which the model line's corridor and offsets are made of.
  *
  * The positions are true to the track's shape, not to its real place: they are turned against the
  * real map by however iRacing's yaw is measured. One track always gets the same turn, so its sessions
@@ -152,8 +154,7 @@ class DeadReckoning(
             at = reference(s.lapDist)
             onReference = true
         } else {
-            val k = (dt / PullSeconds).coerceAtMost(1.0)
-            at += (reference(s.lapDist) - at) * k
+            at += pull(reference(s.lapDist) - at, s.lapDist, dt)
         }
         return s.at(at)
     }
@@ -185,6 +186,20 @@ class DeadReckoning(
         // The car is on the next lap: put it on the reference now.
         at = reference(s.lapDist)
         onReference = true
+    }
+
+    /**
+     * How far to move towards the reference, [gap] away at [lapDist], in [dt] seconds: the part along
+     * the reference path at [PullSeconds], the part across it at [CrossPullSeconds].
+     */
+    private fun pull(gap: Xy, lapDist: Double, dt: Double): Xy {
+        val k = (dt / PullSeconds).coerceAtMost(1.0)
+        val way = reference(lapDist + TangentMeters) - reference(lapDist - TangentMeters)
+        val step = way.length()
+        if (step == 0.0) return gap * k
+        val dir = way * (1.0 / step)
+        val along = dir * (gap.x * dir.x + gap.y * dir.y)
+        return along * k + (gap - along) * (dt / CrossPullSeconds).coerceAtMost(1.0)
     }
 
     /** Where the start/finish line is, from [s] just past it: its lap distance back along [theta]. */
@@ -225,5 +240,14 @@ class DeadReckoning(
 
         /** How quickly the position is drawn to the reference: about this many seconds to close a gap. */
         const val PullSeconds = 4.0
+
+        /**
+         * How quickly the position is drawn to the reference across the track (FBBD-521): slowly enough
+         * to keep a line a corner long, quickly enough that integration never drifts it off the track.
+         */
+        const val CrossPullSeconds = 30.0
+
+        /** How far either way along the path its direction is taken from, for the pull. */
+        const val TangentMeters = 5.0
     }
 }
