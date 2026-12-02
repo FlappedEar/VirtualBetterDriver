@@ -112,7 +112,7 @@ class AcSamplesTest {
         assertNull(a.takeLine(), "given once")
         val later = a.sample(frame(10.0, 0.0, 0.701, laps = 2), 1.2)
         assertEquals(0.5 * 1929.0, later.lapDist, 1e-6)
-        val past = a.sample(frame(10.0, 0.0, 0.1, laps = 2), 1.3)
+        val past = a.sample(frame(10.0, 0.0, 0.101, laps = 2), 1.3)
         assertEquals(0.9 * 1929.0, past.lapDist, 1e-6)
     }
 }
