@@ -73,6 +73,14 @@ class SessionReportTest {
     }
 
     @Test
+    fun `a log with the corner numbers after its session line is still the session's`() {
+        File(dir, "sim-20261202-114423.log").writeText(
+            "100\tcue\tseq=1 kind=Brake text=Zakręt 1\n300\tsession\tS2\n300\tidentity\tr1, 14 corners\n",
+        )
+        assertEquals(listOf("cue"), SessionReports.coachEvents(dir, "S2").map { it.kind })
+    }
+
+    @Test
     fun `focus changes and segment names in Polish`() {
         assertEquals("Hamuj później (o ok. 12 m)", SessionReports.changeText(FocusChange(FocusMetric.BrakingPoint, 100.0, 112.0, "m")))
         assertEquals(
