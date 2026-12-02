@@ -1,12 +1,10 @@
 package com.flappedear.vbd.app
 
-import com.flappedear.betterdriver.analysis.review.ReviewCompare
 import com.flappedear.betterdriver.analysis.review.ReviewLap
 import com.flappedear.vbd.coach.ReviewedReport
 import com.flappedear.vbd.coach.SaidCue
 import com.flappedear.vbd.coach.SessionReport
 import com.flappedear.vbd.coach.SessionReports
-import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Component
@@ -17,7 +15,6 @@ import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.GridLayout
 import java.awt.RenderingHints
-import java.awt.geom.Path2D
 import java.util.Locale
 import javax.swing.BorderFactory
 import javax.swing.Box
@@ -33,11 +30,9 @@ import javax.swing.ListCellRenderer
 import javax.swing.ListSelectionModel
 import javax.swing.Scrollable
 import javax.swing.SwingConstants
-import kotlin.math.abs
-import kotlin.math.max
 
 /** Wrapped text in the driving view's type, for sentences that do not fit one line. */
-private fun text(value: String, size: Int, color: Color = ink, bold: Boolean = false) = JTextArea(value).apply {
+internal fun text(value: String, size: Int, color: Color = ink, bold: Boolean = false) = JTextArea(value).apply {
     isEditable = false
     isFocusable = false
     isOpaque = false
@@ -50,7 +45,7 @@ private fun text(value: String, size: Int, color: Color = ink, bold: Boolean = f
 }
 
 /** A rounded card on the surface colour with an accent bar on the left, as the driving view's cue card. */
-private class Card(caption: String, private val accent: Color, body: JComponent) : JPanel(BorderLayout(0, 8)) {
+internal class Card(caption: String, private val accent: Color, body: JComponent) : JPanel(BorderLayout(0, 8)) {
     init {
         isOpaque = false
         border = BorderFactory.createEmptyBorder(12, 16, 14, 14)
@@ -80,81 +75,8 @@ private fun stat(name: String, value: String, color: Color = ink, hint: String? 
 /** Signed seconds, "+0.412 s" behind, "−0.120 s" ahead, with a real minus sign. */
 private fun delta(seconds: Double) = String.format(Locale.ROOT, "%+.3f s", seconds).replace('-', '−')
 
-/** The delta of one lap against the best by distance, the corners shaded behind it. */
-private class DeltaChart : JComponent() {
-    var compare: ReviewCompare? = null
-        set(value) {
-            field = value
-            repaint()
-        }
-
-    init {
-        preferredSize = Dimension(10, 220)
-    }
-
-    override fun paintComponent(graphics: Graphics) {
-        val g = graphics.create() as Graphics2D
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        val c = compare
-        val left = 52
-        val top = 18
-        val w = width - left - 8
-        val h = height - top - 22
-        g.font = Font(Font.SANS_SERIF, Font.PLAIN, 10)
-        if (c == null || c.lengthMeters <= 0 || w <= 0 || h <= 0) {
-            g.color = muted
-            g.drawString("Wybierz okrążenie, by porównać je z najlepszym", left, height / 2)
-            g.dispose()
-            return
-        }
-        val points = c.delta.flatten()
-        val span = max(0.1, points.maxOfOrNull { abs(it.value) } ?: 0.1)
-        fun x(m: Double) = left + (m / c.lengthMeters * w).toFloat()
-        fun y(v: Double) = top + h / 2f - (v / span * (h / 2f)).toFloat()
-        // Corners behind the line, as the phone shades them.
-        for (band in c.corners) {
-            val pieces = if (band.endMeters >= band.startMeters) {
-                listOf(band.startMeters to band.endMeters)
-            } else {
-                listOf(band.startMeters to c.lengthMeters, 0.0 to band.endMeters)
-            }
-            for ((a, b) in pieces) {
-                g.color = Color(rule.red, rule.green, rule.blue, 110)
-                g.fillRect(x(a).toInt(), top, (x(b) - x(a)).toInt().coerceAtLeast(1), h)
-            }
-            g.color = muted
-            g.drawString(SessionReports.polishName(band.name).replace("Zakręt ", "Z").replace("Zakręty ", "Z"), x(band.startMeters) + 2f, (top - 5).toFloat())
-        }
-        g.color = rule
-        g.drawLine(left, y(0.0).toInt(), left + w, y(0.0).toInt())
-        g.color = muted
-        g.drawString(delta(span), 4, top + 10)
-        g.drawString(delta(-span), 4, top + h)
-        g.drawString("0", 4, y(0.0).toInt() + 4)
-        g.drawString("${c.lengthMeters.toInt()} m", left + w - 40, top + h + 16)
-        // The line: above zero the lap is behind the best (coral), below it ahead (mint).
-        g.stroke = BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-        for (run in c.delta) {
-            if (run.size < 2) continue
-            val p = Path2D.Float()
-            p.moveTo(x(run[0].distanceMeters), y(run[0].value))
-            run.drop(1).forEach { p.lineTo(x(it.distanceMeters), y(it.value)) }
-            val clip = g.clip
-            g.clipRect(0, 0, width, y(0.0).toInt())
-            g.color = coral
-            g.draw(p)
-            g.clip = clip
-            g.clipRect(0, y(0.0).toInt(), width, height)
-            g.color = mint
-            g.draw(p)
-            g.clip = clip
-        }
-        g.dispose()
-    }
-}
-
 /** The page grows with its cards and scrolls only up and down. */
-private class Page : JPanel(), Scrollable {
+internal class Page : JPanel(), Scrollable {
     init {
         isOpaque = true
         background = ground
@@ -177,20 +99,64 @@ private class Page : JPanel(), Scrollable {
 internal class AnalysisPanel(private val onExport: (id: String, track: String?) -> Unit) : JPanel(BorderLayout()) {
     private val page = Page()
     private var reviewed: ReviewedReport? = null
+    private val cards = java.awt.CardLayout()
+    private val body = JPanel(cards).apply { background = ground }
+    private val summaryTab = tab("Podsumowanie") { showTab(Summary) }
+    private val lapsTab = tab("Okrążenia: mapa i wykresy") { showTab(Laps) }
+    private val tabs = panel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+        border = BorderFactory.createEmptyBorder(14, 26, 0, 30)
+        add(summaryTab)
+        add(Box.createHorizontalStrut(6))
+        add(lapsTab)
+        javax.swing.ButtonGroup().apply {
+            add(summaryTab)
+            add(lapsTab)
+        }
+    }
+    private var study: LapStudyPanel? = null
 
     init {
         background = ground
-        add(JScrollPane(page).apply {
+        add(tabs, BorderLayout.NORTH)
+        body.add(JScrollPane(page).apply {
             border = null
             viewport.background = ground
             verticalScrollBar.unitIncrement = 24
-        })
+        }, Summary)
+        add(body)
         message("Wybierz sesję na ekranie Sesje albo dokończ jazdę: tu pojawi się jej analiza.")
+    }
+
+    private fun tab(name: String, action: () -> Unit) = javax.swing.JToggleButton(name).apply {
+        font = font.deriveFont(13f)
+        putClientProperty("JButton.buttonType", "borderless")
+        addActionListener { action() }
+    }
+
+    /**
+     * Shows tab [key]: the summary, or two laps on the map and by distance (FBBD-527), built when first
+     * opened, since it analyses the session again.
+     */
+    private fun showTab(key: String) {
+        val r = reviewed
+        if (key == Laps && r != null && study == null) {
+            study = LapStudyPanel(r).also { body.add(it, Laps) }
+        }
+        summaryTab.isSelected = key == Summary
+        lapsTab.isSelected = key == Laps
+        cards.show(body, key)
+    }
+
+    /** Opens lap [index] (as [SessionReport.laps]) on the Okrążenia tab. */
+    private fun openLap(index: Int) {
+        showTab(Laps)
+        study?.select(index)
     }
 
     /** Shows [text] alone, e.g. while a session is analysed. */
     fun message(text: String) {
-        reviewed = null
+        reset(null)
+        tabs.isVisible = false
         page.removeAll()
         page.add(label("Analiza sesji", 24, ink, true).apply { alignmentX = LEFT_ALIGNMENT })
         page.add(Box.createVerticalStrut(14))
@@ -200,9 +166,17 @@ internal class AnalysisPanel(private val onExport: (id: String, track: String?) 
         page.repaint()
     }
 
-    fun show(r: ReviewedReport) {
+    private fun reset(r: ReviewedReport?) {
         reviewed = r
+        study?.let(body::remove)
+        study = null
+        showTab(Summary)
+    }
+
+    fun show(r: ReviewedReport) {
+        reset(r)
         val report = r.report
+        tabs.isVisible = report.laps.isNotEmpty()
         page.removeAll()
         page.add(header(report))
         page.add(Box.createVerticalStrut(14))
@@ -218,11 +192,12 @@ internal class AnalysisPanel(private val onExport: (id: String, track: String?) 
             alignmentX = LEFT_ALIGNMENT
         })
         page.add(Box.createVerticalStrut(10))
-        page.add(Card("NASTĘPNYM RAZEM", amber, nextSteps(report)).apply { alignmentX = LEFT_ALIGNMENT })
-        if (report.laps.isNotEmpty()) {
-            page.add(Box.createVerticalStrut(10))
-            page.add(lapsAndCompare(r))
-        }
+        page.add(panel(BorderLayout(10, 0)).apply {
+            alignmentX = LEFT_ALIGNMENT
+            add(Card("NASTĘPNYM RAZEM", amber, nextSteps(report)))
+            if (report.laps.isNotEmpty()) add(lapsCard(report.laps), BorderLayout.EAST)
+            maximumSize = Dimension(Int.MAX_VALUE, Int.MAX_VALUE)
+        })
         page.add(Box.createVerticalStrut(10))
         page.add(Card("WSKAZÓWKI COACHA", rule, cues(report)).apply { alignmentX = LEFT_ALIGNMENT })
         page.revalidate()
@@ -281,47 +256,29 @@ internal class AnalysisPanel(private val onExport: (id: String, track: String?) 
         }
     }
 
-    private fun lapsAndCompare(r: ReviewedReport): JComponent {
-        val laps = r.report.laps
+    /** The laps and their times; a click opens the lap on the map and the charts against the best one. */
+    private fun lapsCard(laps: List<ReviewLap>): JComponent {
         val model = DefaultListModel<ReviewLap>().apply { laps.forEach(::addElement) }
-        val chart = DeltaChart()
-        val title = label("", 10, muted, true)
         val list = JList(model).apply {
             selectionMode = ListSelectionModel.SINGLE_SELECTION
             background = surface
             visibleRowCount = laps.size.coerceIn(3, 10)
             cellRenderer = LapRenderer()
-            addListSelectionListener { e ->
-                if (e.valueIsAdjusting) return@addListSelectionListener
-                val i = selectedIndex.takeIf { it >= 0 } ?: return@addListSelectionListener
-                val lap = laps[i]
-                val best = laps.firstOrNull { it.fastest }
-                chart.compare = r.compare(i)
-                title.text = when {
-                    chart.compare == null -> "OKRĄŻENIE ${lap.number}: BRAK PORÓWNANIA"
-                    lap.fastest -> "NAJLEPSZE OKRĄŻENIE (${lap.number}.)"
-                    else -> "OKRĄŻENIE ${lap.number}. WZGLĘDEM NAJLEPSZEGO (${best?.number}.)  ·  POWYŻEJ ZERA TRACISZ"
+            toolTipText = "Kliknij okrążenie, by zobaczyć je na mapie i wykresach względem najlepszego"
+            addMouseListener(object : java.awt.event.MouseAdapter() {
+                override fun mouseClicked(e: java.awt.event.MouseEvent) {
+                    val i = locationToIndex(e.point)
+                    if (i >= 0 && getCellBounds(i, i)?.contains(e.point) == true) openLap(i)
                 }
-            }
+            })
         }
-        // As the phone opens Compare: the second fastest counted lap, else the first other lap.
-        val pick = laps.withIndex().filter { it.value.counts && !it.value.fastest }.minByOrNull { it.value.seconds }?.index
-            ?: laps.indexOfFirst { !it.fastest }.takeIf { it >= 0 } ?: 0
-        list.selectedIndex = pick
-        val left = Card("OKRĄŻENIA", rule, JScrollPane(list).apply {
-            border = null
-            preferredSize = Dimension(230, 220)
+        return Card("OKRĄŻENIA", rule, panel(BorderLayout(0, 6)).apply {
+            add(JScrollPane(list).apply {
+                border = null
+                preferredSize = Dimension(250, 220)
+            })
+            add(label("Kliknij, by porównać na mapie i wykresach", 11, muted), BorderLayout.SOUTH)
         })
-        val right = Card("PORÓWNANIE OKRĄŻEŃ", rule, panel(BorderLayout(0, 6)).apply {
-            add(title, BorderLayout.NORTH)
-            add(chart)
-        })
-        return panel(BorderLayout(10, 0)).apply {
-            alignmentX = LEFT_ALIGNMENT
-            add(left, BorderLayout.WEST)
-            add(right)
-            maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
-        }
     }
 
     private class LapRenderer : ListCellRenderer<ReviewLap> {
@@ -355,6 +312,11 @@ internal class AnalysisPanel(private val onExport: (id: String, track: String?) 
             row.background = rule
             return row
         }
+    }
+
+    private companion object {
+        const val Summary = "summary"
+        const val Laps = "laps"
     }
 
     private fun cues(report: SessionReport) = column().apply {

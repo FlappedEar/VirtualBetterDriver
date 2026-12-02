@@ -1,0 +1,70 @@
+package com.flappedear.vbd.coach
+
+import com.flappedear.betterdriver.analysis.compare.ChartPoint
+import com.flappedear.betterdriver.coach.CoachSettings
+import com.flappedear.betterdriver.coach.Verbosity
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** FBBD-527: two laps side by side on the map and by distance, with their pedals and steering wheel. */
+class LapStudyTest {
+    @TempDir
+    lateinit var dir: File
+
+    @Test
+    fun `two laps of a session on the map, with the pedals, the wheel and the corner times`() {
+        val store = SimStore(dir)
+        val drive = IbtReplay.replay(OvalLaps.ibt(5, startDate = 1_764_582_000L), speed = 0.0) { facts, utc ->
+            Drive(store, facts, utc, CoachSettings(verbosity = Verbosity.Off), null, "clip", "test", realTime = false)
+        }
+        val id = assertNotNull(drive.finish()).id
+        val reviewed = SessionReports.of(store, id)
+        val laps = reviewed.report.laps
+        assertTrue(laps.size >= 3, "laps: $laps")
+        val best = laps.indexOfFirst { it.fastest }
+        val other = laps.indices.first { it != best }
+
+        val study = assertNotNull(reviewed.study(other, best))
+        assertEquals(laps[other].number, study.mine.number)
+        assertEquals(laps[best].number, study.reference.number)
+        assertTrue(study.lengthMeters > 100, "length ${study.lengthMeters}")
+        assertTrue(study.delta.flatten().isNotEmpty(), "a time delta by distance")
+        for (lap in listOf(study.mine, study.reference)) {
+            assertTrue(lap.line.flatten().size > 20, "lap ${lap.number} on the map")
+            assertTrue(lap.speed.flatten().isNotEmpty(), "speed")
+            // The oval's pedals: full throttle on the straights, 80 % brake before the turns; the wheel at 0.5 rad.
+            val throttle = lap.throttle.flatten().map { it.value }
+            val brake = lap.brake.flatten().map { it.value }
+            val wheel = lap.steering.flatten().map { it.value }
+            assertEquals(100.0, throttle.max(), 0.5, "throttle in %")
+            assertTrue(throttle.min() < 50.0)
+            assertEquals(80.0, brake.max(), 0.5, "brake in %")
+            assertEquals(Math.toDegrees(0.5), wheel.max(), 0.5, "steering in degrees")
+        }
+        if (study.sectors.isNotEmpty()) {
+            assertTrue(study.sectors.any { it.diff != null }, "corner times of both laps: ${study.sectors}")
+        }
+        assertTrue(study.outline.isNotEmpty(), "the track under the laps")
+    }
+
+    @Test
+    fun `a trace read at a distance between its points`() {
+        val trace = listOf(listOf(ChartPoint(0.0, 0.0), ChartPoint(10.0, 100.0)), listOf(ChartPoint(20.0, 5.0)))
+        assertEquals(50.0, assertNotNull(valueAt(trace, 5.0)), 1e-9)
+        assertEquals(5.0, assertNotNull(valueAt(trace, 20.0)), 1e-9)
+        assertNull(valueAt(trace, 15.0), "a gap has no value")
+    }
+
+    @Test
+    fun `a corner's close-up starts with the braking and ends after the drive out`() {
+        val s = StudySector("c1", "Corner 1", true, 950.0, 30.0, null, null)
+        val w = s.window(1000.0)
+        assertEquals(830.0, w.start, 1e-9)
+        assertEquals(1090.0, w.endInclusive, 1e-9)
+    }
+}
