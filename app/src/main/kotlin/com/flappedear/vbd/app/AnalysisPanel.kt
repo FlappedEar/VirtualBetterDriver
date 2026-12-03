@@ -1,6 +1,7 @@
 package com.flappedear.vbd.app
 
 import com.flappedear.betterdriver.analysis.review.ReviewLap
+import com.flappedear.vbd.coach.DriveLessons
 import com.flappedear.vbd.coach.ReviewedReport
 import com.flappedear.vbd.coach.SaidCue
 import com.flappedear.vbd.coach.SessionReport
@@ -192,6 +193,10 @@ internal class AnalysisPanel(private val onExport: (id: String, track: String?) 
             alignmentX = LEFT_ALIGNMENT
         })
         page.add(Box.createVerticalStrut(10))
+        report.lessons?.let {
+            page.add(Card("WNIOSKI Z JAZDY", amber, lessons(it)).apply { alignmentX = LEFT_ALIGNMENT })
+            page.add(Box.createVerticalStrut(10))
+        }
         page.add(panel(BorderLayout(10, 0)).apply {
             alignmentX = LEFT_ALIGNMENT
             add(Card("NASTĘPNYM RAZEM", amber, nextSteps(report)))
@@ -289,6 +294,46 @@ internal class AnalysisPanel(private val onExport: (id: String, track: String?) 
             add(clickable(text(n.what, 13), cornerIn(n.name) ?: cornerIn(n.what)))
             add(Box.createVerticalStrut(10))
         }
+    }
+
+    /**
+     * What to take away from the drive (FBBD-531): the drive in a few lines, at most three things for the
+     * next one, then each corner with something to say: what went wrong first, what the coach said and
+     * what the pass after it did, whether it came back, the fastest pass, the lesson.
+     */
+    private fun lessons(l: DriveLessons) = column().apply {
+        l.summary.forEach {
+            add(text(it, 13, muted))
+            add(Box.createVerticalStrut(4))
+        }
+        if (l.lessons.isNotEmpty()) {
+            add(Box.createVerticalStrut(8))
+            add(label("NA NASTĘPNĄ JAZDĘ", 10, muted, true).apply { alignmentX = LEFT_ALIGNMENT })
+            add(Box.createVerticalStrut(6))
+            l.lessons.forEachIndexed { i, it ->
+                add(clickable(text("${i + 1}.  $it", 14, ink, true), cornerIn(it)))
+                add(Box.createVerticalStrut(6))
+            }
+        }
+        l.corners.forEach { c ->
+            add(Box.createVerticalStrut(10))
+            add(clickable(label(c.name, 15, ink, true).apply { alignmentX = LEFT_ALIGNMENT }, cornerIn(c.name)))
+            add(Box.createVerticalStrut(4))
+            add(storyLine("Problem", c.problem, if (c.troubled) coral else muted))
+            c.cues.forEach { add(storyLine("Coach", it, ink)) }
+            c.after?.let { add(storyLine("Co dalej", it, ink)) }
+            add(storyLine("Najszybszy", c.fastest.removePrefix("Najszybszy przejazd: "), ink))
+            add(storyLine("Wniosek", c.lesson.substringAfter(": "), amber))
+        }
+    }
+
+    /** One line of a corner's story: its [caption] on the left, as the cue list shows the lap. */
+    private fun storyLine(caption: String, value: String, color: Color) = panel(BorderLayout(10, 0)).apply {
+        alignmentX = LEFT_ALIGNMENT
+        border = pad(2, 0)
+        add(label(caption, 12, muted).apply { preferredSize = Dimension(84, preferredSize.height) }, BorderLayout.WEST)
+        add(text(value, 13, color))
+        maximumSize = Dimension(Int.MAX_VALUE, Int.MAX_VALUE)
     }
 
     /** The laps and their times; a click opens the lap on the map and the charts against the best one. */
