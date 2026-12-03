@@ -39,8 +39,11 @@ class TrackPaths(private val dir: File) {
         tmp.renameTo(target)
     }
 
-    /** Where the track's worked-out positions lie on the real place (FBBD-536), if known. */
-    fun placement(trackId: String): TrackPlacement? = TrackPlacement.read(placementFile(trackId))
+    /**
+     * Where the track's worked-out positions lie on the real place (FBBD-536), if known: measured and
+     * kept here, else known for an Assetto Corsa layout ([AcPlaces], FBBD-538).
+     */
+    fun placement(trackId: String): TrackPlacement? = TrackPlacement.read(placementFile(trackId)) ?: AcPlaces.of(trackId)
 
     fun keepPlacement(trackId: String, placement: TrackPlacement) = placement.write(placementFile(trackId))
 

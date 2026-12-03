@@ -33,8 +33,15 @@ data class TrackPlacement(
     val rmsMeters: Double = Double.NaN,
     /** Where it was measured from, for the log. */
     val source: String = "",
+    /**
+     * Where [anchor] really is, when the track's frame was put somewhere else (FBBD-538): Assetto Corsa's
+     * world, with no GPS, is laid out around a fixed place, hundreds of kilometres from the real track,
+     * so a placed point is written in metres around this point instead, not moved by an offset that far.
+     */
+    val at: GeoPoint? = null,
 ) {
     private val frame = LocalFrame(anchor)
+    private val out = at?.let(::LocalFrame) ?: frame
     private val c = cos(rotationRad)
     private val s = sin(rotationRad)
 
@@ -45,7 +52,7 @@ data class TrackPlacement(
     fun place(p: Xy) = Xy(p.x * c - p.y * s + east, p.x * s + p.y * c + north)
 
     /** A worked-out position, placed. */
-    fun place(lat: Double, lon: Double): GeoPoint = frame.toGeo(place(frame.toXy(lat, lon)))
+    fun place(lat: Double, lon: Double): GeoPoint = out.toGeo(place(frame.toXy(lat, lon)))
 
     /** A heading, degrees clockwise from north, placed: turned against the rotation. */
     fun heading(deg: Double): Double = ((deg - Math.toDegrees(rotationRad)) % FullTurn + FullTurn) % FullTurn
@@ -57,7 +64,7 @@ data class TrackPlacement(
             String.format(
                 Locale.ROOT, "anchor %.9f %.9f\nrotation %.9f\noffset %.4f %.4f\nrms %.3f\nsource %s\n",
                 anchor.lat, anchor.lon, rotationRad, east, north, rmsMeters, source.replace('\n', ' '),
-            ),
+            ) + (at?.let { String.format(Locale.ROOT, "at %.9f %.9f\n", it.lat, it.lon) } ?: ""),
         )
         file.delete()
         check(tmp.renameTo(file)) { "cannot write ${file.path}" }
@@ -87,6 +94,7 @@ data class TrackPlacement(
             TrackPlacement(
                 GeoPoint(lat, lon), numbers("rotation").single(), east, north,
                 v["rms"]?.trim()?.toDoubleOrNull() ?: Double.NaN, v["source"].orEmpty(),
+                v["at"]?.let { numbers("at").let { (la, lo) -> GeoPoint(la, lo) } },
             )
         }.getOrNull()
 

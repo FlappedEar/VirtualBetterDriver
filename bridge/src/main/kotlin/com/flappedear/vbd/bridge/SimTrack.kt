@@ -35,10 +35,10 @@ object SimTracks {
     }
 
     /**
-     * The layout ([id]) of a BetterDriver track id: "ir-413" for "ir-413-f4" (FBBD-536). Null for an id
-     * not made from iRacing's track id, which cannot be told from the car after it.
+     * The layout ([id]) of a BetterDriver track id: "ir-413" for "ir-413-f4" (FBBD-536), or an Assetto Corsa
+     * layout [AcPlaces] knows (FBBD-538). Null for any other id, whose layout cannot be told from the car after it.
      */
-    fun layoutOf(trackId: String): String? = LayoutId.find(trackId)?.value
+    fun layoutOf(trackId: String): String? = LayoutId.find(trackId)?.value ?: AcPlaces.layoutOf(trackId)
 
     private val LayoutId = Regex("""^ir-\d+(?=-|$)""")
 

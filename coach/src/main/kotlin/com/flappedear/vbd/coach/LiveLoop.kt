@@ -42,7 +42,6 @@ class LiveLoop(
             if (live != null) {
                 found = true
                 waiting = false
-                status(IracingFoundStatus)
                 // A header that makes no sense must not end the loop (FBBD-495): say so and open it again.
                 try {
                     live.use { follow(it, stop) }
@@ -74,6 +73,9 @@ class LiveLoop(
         var sessionNum = Double.NaN
         var lastTime = Double.NaN
         var quietSince = System.nanoTime()
+        // Said once the sim is there, not for the memory alone: iRacing's service keeps it while Assetto
+        // Corsa runs, and the status went back and forth between the two every few seconds (FBBD-538).
+        var said = false
         try {
             while (!stop()) {
                 val fresh = live.waitForData(WaitMillis)
@@ -84,6 +86,10 @@ class LiveLoop(
                     // The sim closed: the memory may go with it, so open it again.
                     if (!fresh) return
                     continue
+                }
+                if (!said) {
+                    status(IracingFoundStatus)
+                    said = true
                 }
                 val (tick, row) = live.latest() ?: continue
                 if (tick == lastTick) {
@@ -138,7 +144,8 @@ class LiveLoop(
      * leaving to the menu ends it, a pause or a replay does not.
      */
     private inner class AcFollow(private val ac: AcLive) {
-        private val samples = AcSamples()
+        /** Made again for every drive, so each finds the game's line again (FBBD-538). */
+        private var samples = AcSamples()
         private var key: Triple<String, String, Int>? = null
         private var laps = -1
         private var t0 = 0L
@@ -201,12 +208,16 @@ class LiveLoop(
                     if (drive == null) {
                         key = k
                         t0 = now
+                        samples = AcSamples()
                         val facts = AcSamples.facts(f.static)
                         val utc0 = System.currentTimeMillis() * MicrosPerMilli
                         drive = begin(facts) { t -> utc0 + (t * MicrosPerSecond).toLong() }
                         status(AcPositionsStatus)
                     }
-                    drive?.sample(samples.sample(f, clock(now)))
+                    val sample = samples.sample(f, clock(now))
+                    // The game's own start/finish line, before the sample past it (FBBD-538).
+                    samples.takeLine()?.let { drive?.knownLine(it) }
+                    drive?.sample(sample)
                 }
             } finally {
                 end()
