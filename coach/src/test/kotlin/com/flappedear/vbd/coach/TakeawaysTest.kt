@@ -1,7 +1,11 @@
 package com.flappedear.vbd.coach
 
 import com.flappedear.betterdriver.analysis.corners.CornerPass
+import com.flappedear.betterdriver.analysis.focus.FocusChange
+import com.flappedear.betterdriver.analysis.focus.FocusMetric
+import com.flappedear.betterdriver.analysis.focus.NoChangeReason
 import com.flappedear.betterdriver.analysis.takeaways.DriveTakeaways
+import com.flappedear.betterdriver.analysis.takeaways.TakeawayLesson
 import com.flappedear.betterdriver.analysis.takeaways.cornerTakeaway
 import com.flappedear.betterdriver.coach.CoachEvents
 import com.flappedear.betterdriver.coach.CoachedTakeaways
@@ -60,5 +64,28 @@ class TakeawaysTest {
             story.cues,
         )
         assertEquals("Najszybszy przejazd: okr. 4, 8.63 s, zwykle 8.94 s, min. 96 km/h (zwykle 91).", story.fastest)
+    }
+
+    @Test
+    fun `a lesson names the best pass's difference, or why there is none (FBBD-540)`() {
+        val changed = thirteen.copy(
+            lesson = TakeawayLesson.Change,
+            changes = listOf(
+                FocusChange(FocusMetric.EntrySpeed, 126.0, 132.0, "km/h"),
+                FocusChange(FocusMetric.ThrottlePickup, 1300.0, 1285.0, "m"),
+            ),
+        )
+        assertEquals(
+            "Zakręt 13: więcej prędkości na wejściu (o ok. 6 km/h), wracaj na gaz wcześniej (o ok. 15 m), jak na okr. 4.",
+            Takeaways.lesson(changed),
+        )
+        val line = thirteen.copy(
+            lesson = TakeawayLesson.RepeatBest, noChange = NoChangeReason.SameDriving,
+            compared = listOf(FocusMetric.BrakingPoint, FocusMetric.MinimumSpeed),
+        )
+        assertEquals(
+            "Zakręt 13: jedź jak na okr. 4; zwykle tracisz tam 0.31 s. Hamowanie i prędkości bez wyraźnej różnicy: czas jest w linii jazdy.",
+            Takeaways.lesson(line),
+        )
     }
 }

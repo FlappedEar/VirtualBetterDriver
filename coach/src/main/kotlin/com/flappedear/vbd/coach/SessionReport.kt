@@ -4,6 +4,7 @@ import com.flappedear.betterdriver.analysis.focus.FocusChange
 import com.flappedear.betterdriver.analysis.focus.FocusMetric
 import com.flappedear.betterdriver.analysis.focus.FocusRole
 import com.flappedear.betterdriver.analysis.focus.NextSessionPlan
+import com.flappedear.betterdriver.analysis.focus.NoChangeReason
 import com.flappedear.betterdriver.analysis.review.ReviewCompare
 import com.flappedear.betterdriver.analysis.review.ReviewLap
 import com.flappedear.betterdriver.analysis.review.ReviewedSession
@@ -217,8 +218,7 @@ object SessionReports {
             next = plan?.focuses.orEmpty().map { f ->
                 NextStep(
                     name = polishName(f.name),
-                    what = f.changes.mapNotNull(::changeText).joinToString("; ")
-                        .ifEmpty { "Porównaj szybsze i wolniejsze przejazdy tego zakrętu" },
+                    what = focusText(f.changes, f.noChange, f.compared),
                     time = f.timeAvailableSeconds?.let { s ->
                         if (f.timeConfidence == Confidence.HIGH) "do zyskania ${seconds(s)}" else "do zyskania trochę czasu"
                     },
@@ -244,24 +244,75 @@ object SessionReports {
     }
 
     /**
-     * One change of a focus in words: a braking point is metres along the lap (later is positive), a
-     * speed is faster when positive. The number only when the core says it may be said ([FocusChange.precise]).
+     * What a focus corner asks to change (FBBD-540): its changes in words, or, when the core names none,
+     * why ([noChangeText]). The core always gives one or the other, so there is no sentence of VBD's own.
+     */
+    fun focusText(changes: List<FocusChange>, noChange: NoChangeReason?, compared: List<FocusMetric>): String =
+        changes.mapNotNull(::changeText).joinToString("; ").ifEmpty { noChangeText(noChange, compared) }
+
+    /**
+     * One change of a focus in words, as what to do. The core's sign (FBBD-540): delta = faster − others;
+     * points are metres along the lap (+ later), speeds in their unit (+ faster), coasting in seconds
+     * (+ longer), brake pressure in the channel's unit and deceleration in g (+ harder). The number only
+     * when the core says it may be said ([FocusChange.precise]).
      */
     fun changeText(c: FocusChange): String? {
         val d = c.delta
         if (!d.isFinite() || d == 0.0) return null
-        val amount = abs(d).roundToInt()
-        val number = c.precise && amount > 0
-        return when (c.metric) {
-            FocusMetric.BrakingPoint ->
-                (if (d > 0) "Hamuj później" else "Hamuj wcześniej") + if (number) " (o ok. $amount m)" else ""
-            FocusMetric.MinimumSpeed ->
-                (if (d > 0) "Więcej prędkości w szczycie" else "Mniej prędkości w szczycie") +
-                    if (number) " (o ok. $amount ${c.unit})" else ""
-            FocusMetric.ExitSpeed ->
-                (if (d > 0) "Szybsze wyjście" else "Spokojniejsze wyjście") + if (number) " (o ok. $amount ${c.unit})" else ""
+        val more = d > 0
+        val number = amount(c)?.let { " (o ok. $it)" }.orEmpty()
+        val text = when (c.metric) {
+            FocusMetric.BrakingPoint -> if (more) "Hamuj później" else "Hamuj wcześniej"
+            FocusMetric.BrakeRelease -> if (more) "Puszczaj hamulec później" else "Puszczaj hamulec wcześniej"
+            FocusMetric.BrakePressure, FocusMetric.PeakDeceleration -> if (more) "Hamuj mocniej" else "Hamuj lżej"
+            FocusMetric.EntrySpeed -> if (more) "Więcej prędkości na wejściu" else "Mniej prędkości na wejściu"
+            FocusMetric.MinimumSpeed -> if (more) "Więcej prędkości w szczycie" else "Mniej prędkości w szczycie"
+            FocusMetric.Coasting -> if (more) "Dłużej tocz się bez gazu i hamulca" else "Krócej tocz się bez gazu i hamulca"
+            FocusMetric.ThrottlePickup -> if (more) "Wracaj na gaz później" else "Wracaj na gaz wcześniej"
+            FocusMetric.ExitSpeed -> if (more) "Szybsze wyjście" else "Spokojniejsze wyjście"
+        }
+        return text + number
+    }
+
+    /** "12 m", "6 km/h", "0.3 s", "0.2 g", "8%": seconds and g to a tenth; null when not precise or it rounds to 0. */
+    private fun amount(c: FocusChange): String? {
+        if (!c.precise) return null
+        val unit = c.unit.trim()
+        val d = abs(c.delta)
+        return when (unit) {
+            "s", "g" -> (d * 10).roundToInt().takeIf { it > 0 }?.let { "${it / 10}.${it % 10} $unit" }
+            "%" -> d.roundToInt().takeIf { it > 0 }?.let { "$it%" }
+            else -> d.roundToInt().takeIf { it > 0 }?.let { "$it $unit" }
         }
     }
+
+    /**
+     * Why a corner names no change (FBBD-540): too few passes to compare, or the [compared] braking,
+     * speeds and throttle alike, so the time is in the line. Empty without a reason.
+     */
+    fun noChangeText(reason: NoChangeReason?, compared: List<FocusMetric>): String = when (reason) {
+        null -> ""
+        NoChangeReason.TooFewPasses -> "Za mało przejazdów, żeby wskazać różnicę: przejedź go jeszcze kilka razy"
+        NoChangeReason.SameDriving -> {
+            val parts = listOfNotNull(
+                "hamowanie".takeIf { compared.any { it in BrakingMetrics } },
+                "prędkości".takeIf { compared.any { it in SpeedMetrics } },
+                "gaz".takeIf { compared.any { it in ThrottleMetrics } },
+            )
+            val alike = when (parts.size) {
+                0 -> "jazda"
+                1 -> parts[0]
+                else -> parts.dropLast(1).joinToString(", ") + " i " + parts.last()
+            }
+            "${alike.replaceFirstChar { it.uppercase() }} bez wyraźnej różnicy: czas jest w linii jazdy"
+        }
+    }
+
+    private val BrakingMetrics = setOf(
+        FocusMetric.BrakingPoint, FocusMetric.BrakeRelease, FocusMetric.BrakePressure, FocusMetric.PeakDeceleration,
+    )
+    private val SpeedMetrics = setOf(FocusMetric.EntrySpeed, FocusMetric.MinimumSpeed, FocusMetric.ExitSpeed)
+    private val ThrottleMetrics = setOf(FocusMetric.Coasting, FocusMetric.ThrottlePickup)
 
     /** The analysis names segments in English ("Corner 3", "Corners 2–3", "Straight 1"); in Polish. */
     fun polishName(name: String): String = name

@@ -2,6 +2,7 @@ package com.flappedear.vbd.coach
 
 import com.flappedear.betterdriver.analysis.focus.FocusChange
 import com.flappedear.betterdriver.analysis.focus.FocusMetric
+import com.flappedear.betterdriver.analysis.focus.NoChangeReason
 import com.flappedear.betterdriver.coach.CoachLanguage
 import com.flappedear.betterdriver.coach.CoachSettings
 import com.flappedear.betterdriver.coach.CoachVoiceOut
@@ -93,6 +94,47 @@ class SessionReportTest {
     fun `a lap time has no verdict and a corner cue not driven again is not checked`() {
         assertEquals("", SessionReports.cueVerdict(ReviewedCue(Cue(1, 0, 2, CueKind.LapTime, "plus 5 sekund"), null)))
         assertEquals("nie sprawdzono", SessionReports.cueVerdict(ReviewedCue(Cue(2, 0, 5, CueKind.Corner, "Piątka"), null)))
+    }
+
+    @Test
+    fun `the new corner changes of FBBD-540 say what to do, with the core's sign and unit`() {
+        fun t(m: FocusMetric, other: Double, faster: Double, unit: String) = SessionReports.changeText(FocusChange(m, other, faster, unit))
+        assertEquals("Więcej prędkości na wejściu (o ok. 6 km/h)", t(FocusMetric.EntrySpeed, 126.0, 132.0, "km/h"))
+        assertEquals("Więcej prędkości w szczycie (o ok. 6 km/h)", t(FocusMetric.MinimumSpeed, 126.0, 132.0, "km/h"))
+        assertEquals("Puszczaj hamulec później (o ok. 9 m)", t(FocusMetric.BrakeRelease, 1200.0, 1209.0, "m"))
+        assertEquals("Hamuj lżej (o ok. 8%)", t(FocusMetric.BrakePressure, 90.0, 82.0, "%"))
+        assertEquals("Hamuj mocniej (o ok. 0.2 g)", t(FocusMetric.PeakDeceleration, 1.1, 1.3, "g"))
+        assertEquals("Krócej tocz się bez gazu i hamulca (o ok. 0.3 s)", t(FocusMetric.Coasting, 0.6, 0.3, "s"))
+        assertEquals("Wracaj na gaz wcześniej (o ok. 15 m)", t(FocusMetric.ThrottlePickup, 1300.0, 1285.0, "m"))
+        // No unit (a brake channel without one): said without a number.
+        assertEquals("Hamuj mocniej", t(FocusMetric.BrakePressure, 0.8, 0.9, ""))
+    }
+
+    @Test
+    fun `a corner with no change says why, never a generic sentence`() {
+        assertEquals(
+            "Za mało przejazdów, żeby wskazać różnicę: przejedź go jeszcze kilka razy",
+            SessionReports.focusText(emptyList(), NoChangeReason.TooFewPasses, emptyList()),
+        )
+        assertEquals(
+            "Hamowanie, prędkości i gaz bez wyraźnej różnicy: czas jest w linii jazdy",
+            SessionReports.focusText(
+                emptyList(), NoChangeReason.SameDriving,
+                listOf(FocusMetric.BrakingPoint, FocusMetric.MinimumSpeed, FocusMetric.ThrottlePickup),
+            ),
+        )
+        // GPS only (a real track without OBD): speeds alone compared.
+        assertEquals(
+            "Prędkości bez wyraźnej różnicy: czas jest w linii jazdy",
+            SessionReports.noChangeText(NoChangeReason.SameDriving, listOf(FocusMetric.MinimumSpeed, FocusMetric.ExitSpeed)),
+        )
+        assertEquals(
+            "Hamuj później (o ok. 12 m); Więcej prędkości w szczycie (o ok. 4 km/h)",
+            SessionReports.focusText(
+                listOf(FocusChange(FocusMetric.BrakingPoint, 100.0, 112.0, "m"), FocusChange(FocusMetric.MinimumSpeed, 80.0, 84.0, "km/h")),
+                null, emptyList(),
+            ),
+        )
     }
 
     @Test
