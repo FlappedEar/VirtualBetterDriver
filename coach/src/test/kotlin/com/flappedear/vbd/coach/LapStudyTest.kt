@@ -1,5 +1,8 @@
 package com.flappedear.vbd.coach
 
+import com.flappedear.betterdriver.analysis.data.TelemetryChannel
+import com.flappedear.betterdriver.analysis.progress.ProgressSegment
+import com.flappedear.betterdriver.analysis.progress.ProjectedSample
 import com.flappedear.betterdriver.analysis.compare.ChartPoint
 import com.flappedear.betterdriver.coach.CoachSettings
 import com.flappedear.betterdriver.coach.Verbosity
@@ -70,6 +73,33 @@ class LapStudyTest {
         assertEquals(50.0, assertNotNull(valueAt(trace, 5.0)), 1e-9)
         assertEquals(5.0, assertNotNull(valueAt(trace, 20.0)), 1e-9)
         assertNull(valueAt(trace, 15.0), "a gap has no value")
+    }
+
+    @Test
+    fun `brief gear changes survive projection and the cursor holds the previous gear`() {
+        val fixes = ProgressSegment(mutableListOf(ProjectedSample(0.5, 0.0, true), ProjectedSample(3.5, 300.0, true)))
+        val channel = TelemetryChannel("gear", doubleArrayOf(0.0, 1.0, 2.0, 3.0, 4.0), doubleArrayOf(-1.0, 0.0, 2.0, 4.0, 4.0))
+        val trace = gearByDistance(channel, listOf(fixes))
+        assertEquals(listOf(0.0, 50.0, 150.0, 250.0, 300.0), trace.single().map { it.distanceMeters })
+        assertEquals(-1.0, valueAt(trace, 49.9, stepped = true))
+        assertEquals(0.0, valueAt(trace, 50.0, stepped = true))
+        assertEquals(2.0, valueAt(trace, 249.9, stepped = true))
+        assertEquals(4.0, valueAt(trace, 300.0, stepped = true))
+        assertNull(valueAt(trace, 301.0, stepped = true))
+    }
+
+    @Test
+    fun `gear never bridges missing readings or a break in telemetry`() {
+        val fixes = ProgressSegment(mutableListOf(ProjectedSample(0.0, 0.0, true), ProjectedSample(20.0, 20.0, true)))
+        val channel = TelemetryChannel("gear", doubleArrayOf(0.0, 1.0, 2.0, 3.0, 12.0, 13.0),
+            doubleArrayOf(2.0, 2.0, Double.NaN, 3.0, 4.0, 4.0))
+        val trace = gearByDistance(channel, listOf(fixes))
+        assertEquals(3, trace.size)
+        assertNull(valueAt(trace, 2.0, stepped = true))
+        assertEquals(3.0, valueAt(trace, 3.0, stepped = true))
+        assertNull(valueAt(trace, 8.0, stepped = true))
+        assertEquals(4.0, valueAt(trace, 12.5, stepped = true))
+        assertTrue(gearByDistance(null, listOf(fixes)).isEmpty())
     }
 
     @Test

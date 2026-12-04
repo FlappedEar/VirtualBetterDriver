@@ -87,22 +87,36 @@ private class StudyState {
     fun onLap(meters: Double): Double = if (length > 0) ((meters % length) + length) % length else meters
 }
 
-/** Runs of a trace cut to the window, a run broken wherever it leaves the window or wraps the line. */
-private fun windowRuns(state: StudyState, trace: Trace): List<List<ChartPoint>> {
-    val out = mutableListOf<List<ChartPoint>>()
-    for (run in trace) {
-        var piece = mutableListOf<ChartPoint>()
-        for (p in run) {
-            val d = state.inWindow(p.distanceMeters)
-            if (d == null || (piece.isNotEmpty() && d < piece.last().distanceMeters)) {
-                if (piece.size > 1) out += piece
-                piece = mutableListOf()
-            }
-            if (d != null) piece += ChartPoint(d, p.value)
-        }
-        if (piece.size > 1) out += piece
+/** Clip each continuous run separately. A corner straddling the timing line sees two lap copies. */
+private fun windowRuns(state: StudyState, trace: Trace, stepped: Boolean): Trace {
+    val window = state.window
+    val offsets = buildList {
+        if (window.start < 0) add(-state.length)
+        add(0.0)
+        if (window.endInclusive > state.length) add(state.length)
     }
-    return out
+    return buildList {
+        for (offset in offsets) for (run in trace) {
+            if (run.isEmpty()) continue
+            val from = max(window.start - offset, run.first().distanceMeters)
+            val to = min(window.endInclusive - offset, run.last().distanceMeters)
+            if (from > to) continue
+            if (offset == 0.0 && from == run.first().distanceMeters && to == run.last().distanceMeters) {
+                add(run)
+                continue
+            }
+            val part = mutableListOf<ChartPoint>()
+            fun boundary(d: Double) {
+                valueAt(listOf(run), d, stepped)?.let { part.add(ChartPoint(d + offset, it)) }
+            }
+            boundary(from)
+            for (p in run) if (p.distanceMeters > from && p.distanceMeters < to) {
+                part.add(ChartPoint(p.distanceMeters + offset, p.value))
+            }
+            if (from < to) boundary(to)
+            if (part.isNotEmpty()) add(part)
+        }
+    }
 }
 
 internal val mineColor = Color(0xA7D4F5)
@@ -408,21 +422,21 @@ private class ChartRow(
     val format: (Double) -> String,
     val delta: Boolean = false,
     val speed: Boolean = false,
+    val stepped: Boolean = false,
 )
 
 /**
- * The laps by distance, one chart under another on one scale (FBBD-527): time delta, speed, throttle,
- * brake and the steering wheel, the studied lap solid and the reference dashed in amber, the corners
- * shaded. The mouse moves the shared point; the values there are written in each chart.
+ * The lap traces share a distance axis and cursor. The studied lap is solid and the reference dashed
+ * in amber. Corner bands extend across every channel, including RPM and the stepped gear trace.
  */
 private class TraceCharts(private val state: StudyState, private val onCorner: (StudySector?) -> Unit) : JComponent() {
     private val left = 89
     private val right = 10
     private val top = 22
     private val gap = 10
-    private val heights = listOf(112, 78, 55, 55, 62)
+    private val heights = listOf(112, 78, 55, 55, 62, 70, 116)
 
-    private fun available(row: ChartRow) = row.mine.any { it.size > 1 } || row.reference.orEmpty().any { it.size > 1 }
+    private fun available(row: ChartRow) = row.mine.any { it.isNotEmpty() } || row.reference.orEmpty().any { it.isNotEmpty() }
 
     override fun getPreferredSize(): Dimension {
         val channels = state.study?.let(::rows)
@@ -485,6 +499,10 @@ private class TraceCharts(private val state: StudyState, private val onCorner: (
             ChartRow("Gaz", "%", s.mine.throttle, s.reference.throttle, { 0.0..100.0 }, { String.format(Locale.ROOT, "%.0f", it) }),
             ChartRow("Hamulec", "%", s.mine.brake, s.reference.brake, { 0.0..100.0 }, { String.format(Locale.ROOT, "%.0f", it) }),
             ChartRow("Skręt", "°", s.mine.steering, s.reference.steering, ::symmetric, { String.format(Locale.ROOT, "%.0f", it) }),
+            ChartRow("Obroty", "obr/min", s.mine.rpm, s.reference.rpm,
+                { v -> 0.0..max(1.0, kotlin.math.ceil(v.maxOrNull() ?: 1.0)) }, { String.format(Locale.ROOT, "%.0f", it) }),
+            ChartRow("Bieg", "", s.mine.gear, s.reference.gear,
+                { v -> -1.0..max(0.0, v.maxOrNull() ?: 0.0) }, { it.toInt().toString() }, stepped = true),
         )
     }
 
@@ -546,7 +564,7 @@ private class TraceCharts(private val state: StudyState, private val onCorner: (
 
     private fun chart(g: Graphics2D, row: ChartRow, top: Int, h: Int, x: (Double) -> Float, cursorX: Float?) {
         val minimum = if (row.speed) state.focus?.minimumSpeed else null
-        val mine = windowRuns(state, row.mine).map { run ->
+        val mine = windowRuns(state, row.mine, row.stepped).map { run ->
             // The curve is downsampled. Keep the analyzer's measurement on the curve, never across a gap.
             val distance = minimum?.let { state.inWindow(it.distanceMeters) }
             if (minimum == null || distance == null || distance !in run.first().distanceMeters..run.last().distanceMeters) run
@@ -556,7 +574,7 @@ private class TraceCharts(private val state: StudyState, private val onCorner: (
                 run.toMutableList().apply { if (i < 0) add(-i - 1, point) else set(i, point) }
             }
         }
-        val reference = row.reference?.let { windowRuns(state, it) }.orEmpty()
+        val reference = row.reference?.let { windowRuns(state, it, row.stepped) }.orEmpty()
         val values = (mine + reference).flatten().map { it.value }
         val r = row.range(values)
         fun y(v: Double) = top + h - ((v - r.start) / (r.endInclusive - r.start) * h).toFloat()
@@ -576,8 +594,26 @@ private class TraceCharts(private val state: StudyState, private val onCorner: (
         g.drawString(row.name, 2, top + h / 2 - 2)
         g.font = AppType.body(11)
         g.drawString(row.unit, 2, top + h / 2 + 13)
-        g.drawString(row.format(r.endInclusive), left - 6 - g.fontMetrics.stringWidth(row.format(r.endInclusive)), top + 10)
-        g.drawString(row.format(r.start), left - 6 - g.fontMetrics.stringWidth(row.format(r.start)), top + h)
+        fun tick(value: Double, baseline: Int) {
+            val label = row.format(value)
+            g.drawString(label, left - 6 - g.fontMetrics.stringWidth(label), baseline)
+        }
+        if (row.stepped) {
+            val highest = r.endInclusive.toInt()
+            val stride = kotlin.math.ceil((highest + 1.0) * g.fontMetrics.height / h).toInt().coerceAtLeast(1)
+            for (gear in highest downTo 0 step stride) {
+                val yy = y(gear.toDouble()).toInt()
+                if (gear != highest && top + h - yy < g.fontMetrics.height) continue
+                g.color = Color(0x333C46)
+                g.drawLine(left, yy, chartRight, yy)
+                g.color = muted
+                tick(gear.toDouble(), yy + 4)
+            }
+            tick(-1.0, top + h + 4)
+        } else {
+            tick(r.endInclusive, top + 10)
+            tick(r.start, top + h)
+        }
         if (values.isEmpty()) {
             g.drawString("brak danych", left + 8, top + h / 2 + 4)
             return
@@ -586,7 +622,12 @@ private class TraceCharts(private val state: StudyState, private val onCorner: (
         g.clipRect(left, top - 1, chartRight - left, h + 2)
         fun path(run: List<ChartPoint>) = Path2D.Float().apply {
             moveTo(x(run[0].distanceMeters), y(run[0].value))
-            run.drop(1).forEach { lineTo(x(it.distanceMeters), y(it.value)) }
+            for (i in 1 until run.size) {
+                val xx = x(run[i].distanceMeters)
+                if (row.stepped) lineTo(xx, y(run[i - 1].value))
+                lineTo(xx, y(run[i].value))
+            }
+            if (run.size == 1) lineTo(x(run[0].distanceMeters) + 0.7f, y(run[0].value))
         }
         if (row.speed) {
             for (run in mine) {
@@ -639,8 +680,8 @@ private class TraceCharts(private val state: StudyState, private val onCorner: (
         // The values at the mouse, top right of the chart.
         val at = state.cursor?.let(state::inWindow) ?: return
         if (cursorX == null) return
-        val a = valueAt(mine, at)
-        val b = valueAt(reference, at)
+        val a = valueAt(mine, at, row.stepped)
+        val b = valueAt(reference, at, row.stepped)
         g.font = AppType.figure(14)
         val parts = listOfNotNull(
             a?.let { (if (row.delta) row.format(it) else "Ty ${row.format(it)}") to if (row.delta) (if (it > 0) coral else mint) else mineColor },
@@ -751,7 +792,7 @@ private class SectorTable(private val state: StudyState, private val onCorner: (
 /**
  * Two laps side by side (FBBD-527), as Arek's example and the phone's Compare and Map tabs: pick a lap and
  * the lap it is held against (the best one at first); the map, the corner times and the charts of speed,
- * throttle, brake and steering wheel follow one point under the mouse. A corner, picked on the map, in the
+ * throttle, brake, steering, RPM and gear follow one point under the mouse. A corner, picked on the map, in the
  * table, over the charts or by its button, is shown in close-up: the braking before it to the drive out.
  */
 internal class LapStudyPanel(private val reviewed: ReviewedReport, private val onMode: (Boolean) -> Unit) : JPanel(BorderLayout()) {

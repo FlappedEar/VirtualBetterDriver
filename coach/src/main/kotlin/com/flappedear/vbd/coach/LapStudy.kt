@@ -10,12 +10,15 @@ import com.flappedear.betterdriver.analysis.corners.CornerTraceTailMeters
 import com.flappedear.betterdriver.analysis.data.Aliases
 import com.flappedear.betterdriver.analysis.data.TelemetryChannel
 import com.flappedear.betterdriver.analysis.data.TelemetrySession
+import com.flappedear.betterdriver.analysis.data.lowerBound
+import com.flappedear.betterdriver.analysis.data.upperBound
 import com.flappedear.betterdriver.analysis.driving.DrivingStateRun
 import com.flappedear.betterdriver.analysis.geo.MetricPoint
 import com.flappedear.betterdriver.analysis.map.MapCorner
 import com.flappedear.betterdriver.analysis.map.MapPoint
 import com.flappedear.betterdriver.analysis.map.lapMap
 import com.flappedear.betterdriver.analysis.progress.ProgressSegment
+import com.flappedear.betterdriver.analysis.progress.progressAtTime
 import com.flappedear.betterdriver.analysis.recorded.telemetrySessionOf
 import com.flappedear.betterdriver.analysis.review.trackFor
 import com.flappedear.betterdriver.analysis.segments.TrackSegmentType
@@ -140,7 +143,7 @@ internal fun lapStudy(analysis: SessionAnalysis, session: TelemetrySession, mine
         steering = byDistance(steering, analysis.traces[i]),
         states = analysis.drivingStates.getOrNull(i)?.runs.orEmpty(),
         rpm = byDistance(rpm, analysis.traces[i]),
-        gear = byDistance(gear, analysis.traces[i]),
+        gear = gearByDistance(gear, analysis.traces[i]),
     )
     val times = analysis.lapTimes
     val sectors = analysis.segments?.segments.orEmpty().map { seg ->
@@ -199,6 +202,54 @@ internal fun byDistance(
     return runs
 }
 
+/** FBBD-543. Project actual shifts, including short neutral selections between two GPS fixes. */
+internal fun gearByDistance(channel: TelemetryChannel?, trace: List<ProgressSegment>): Trace {
+    if (channel == null || channel.sampleCount == 0) return emptyList()
+    val times = channel.timestamps
+    val gears = channel.values
+    val gap = channel.gapThreshold()
+    fun valid(i: Int) = gears[i].isFinite() && gears[i] >= -1 && gears[i] == kotlin.math.floor(gears[i])
+
+    return buildList {
+        for (segment in trace) {
+            val fixes = segment.samples
+            if (fixes.isEmpty()) continue
+            val start = fixes.first().telemetryTime
+            val end = fixes.last().telemetryTime
+            // Include the samples bracketing the lap boundaries, but never extend a gear across a gap.
+            var i = (lowerBound(times, start) - 1).coerceAtLeast(0)
+            val limit = (lowerBound(times, end) + 1).coerceAtMost(times.size)
+            val projection = listOf(segment)
+            while (i < limit) {
+                val first = i++
+                if (!valid(first)) continue
+                while (i < limit && valid(i) && times[i] - times[i - 1] <= gap) i++
+                val last = i - 1
+                val from = maxOf(start, times[first])
+                val to = minOf(end, times[last])
+                if (to < from) continue
+                val run = mutableListOf<ChartPoint>()
+                fun append(time: Double, value: Double) {
+                    val meters = progressAtTime(projection, time) ?: return
+                    val point = ChartPoint(meters, value)
+                    if (run.lastOrNull()?.distanceMeters == meters) run[run.lastIndex] = point else run.add(point)
+                }
+                val held = upperBound(times, from, first, i) - 1
+                append(from, gears[held])
+                var value = gears[held]
+                for (j in held + 1..last) {
+                    if (times[j] > to) break
+                    if (gears[j] == value) continue
+                    value = gears[j]
+                    append(times[j], value)
+                }
+                append(to, value)
+                if (run.isNotEmpty()) add(run)
+            }
+        }
+    }
+}
+
 /**
  * What a pedal [channel]'s values are multiplied by to read 0..100 %, decided once for the whole channel so
  * both laps share a scale: 1 for a channel in "%" (as VBD records them), else 100 when the whole recording
@@ -212,14 +263,16 @@ internal fun percentScale(channel: TelemetryChannel?): Double {
 
 private const val ShareTolerance = 1e-6
 
-/** The value of [trace] at [meters], linearly between its points; null off its runs. */
-fun valueAt(trace: Trace, meters: Double): Double? {
+/** The value at [meters], held until the next sample for a stepped channel and null off its runs. */
+@JvmOverloads
+fun valueAt(trace: Trace, meters: Double, stepped: Boolean = false): Double? {
     for (run in trace) {
         if (run.isEmpty() || meters < run.first().distanceMeters || meters > run.last().distanceMeters) continue
         val i = run.indexOfFirst { it.distanceMeters >= meters }
         if (i <= 0) return run[0].value
         val a = run[i - 1]
         val b = run[i]
+        if (stepped) return if (meters == b.distanceMeters) b.value else a.value
         val span = b.distanceMeters - a.distanceMeters
         return if (span <= 0) b.value else a.value + (b.value - a.value) * (meters - a.distanceMeters) / span
     }
