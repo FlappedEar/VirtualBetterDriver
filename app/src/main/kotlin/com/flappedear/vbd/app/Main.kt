@@ -58,7 +58,6 @@ import javax.swing.table.DefaultTableModel
 private object Look {
     val Ground = Color(0x0F1216)
     val Panel = Color(0x171C23)
-    val Nav = Color(0x14181E)
     val Text = Color(0xE8ECF1)
     val Muted = Color(0x9AA6B4)
     val Accent = Color(0xF5A524)
@@ -89,6 +88,7 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
     private var fullState = NORMAL
     private val drive = DrivePanel(::toggleMute, ::togglePin, ::toggleLayout)
     private val sideNav: JComponent
+    private val statusBar = JPanel(BorderLayout(16, 0))
     private val voiceNote = Look.label(" ", 12f, color = Look.Muted)
     private val sessions = DefaultTableModel(arrayOf("Data", "Tor", "Czas trwania", "Sesja"), 0)
     private val analysis = AnalysisPanel({ showPage("sessions") }, ::export)
@@ -122,6 +122,13 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
         sideNav = nav { cards.show(pages, it) }
         add(sideNav, BorderLayout.WEST)
         add(pages, BorderLayout.CENTER)
+        statusBar.apply {
+            background = Color(0x15191C)
+            border = BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, rule), pad(4, 14))
+            add(connection)
+            add(voiceNote, BorderLayout.EAST)
+        }
+        add(statusBar, BorderLayout.SOUTH)
         applyLayout()
         rootPane.registerKeyboardAction(
             { if (compact) toggleLayout() }, KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW,
@@ -143,66 +150,59 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
     private fun nav(show: (String) -> Unit): JComponent {
         val panel = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
-            background = Look.Nav
-            border = BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, Color(0x303740)),
-                BorderFactory.createEmptyBorder(23, 12, 18, 12))
-            preferredSize = Dimension(170, 0)
+            background = Color(0x101315)
+            border = BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, Color(0x313537)),
+                BorderFactory.createEmptyBorder(18, 8, 12, 8))
+            preferredSize = Dimension(88, 0)
         }
-        panel.add(JPanel(BorderLayout(8, 0)).apply {
-            isOpaque = false
-            alignmentX = LEFT_ALIGNMENT
-            maximumSize = Dimension(Int.MAX_VALUE, 42)
-            add(JLabel(brandIcon()), BorderLayout.WEST)
-            add(JPanel(GridLayout(2, 1)).apply {
-                isOpaque = false
-                add(Look.label("VIRTUAL", 10f, Font.BOLD, Look.Muted))
-                add(Look.label("BetterDriver", 17f, Font.BOLD))
-            })
+        panel.add(label("VBD", 26, signal, true).apply {
+            font = AppType.race(29)
+            alignmentX = CENTER_ALIGNMENT
+            toolTipText = "Virtual BetterDriver"
         })
-        panel.add(Box.createVerticalStrut(24))
+        panel.add(Box.createVerticalStrut(26))
         val group = javax.swing.ButtonGroup()
         listOf("drive" to "Jazda", "sessions" to "Sesje", "analysis" to "Analiza", "coach" to "Coach").forEachIndexed { i, (key, name) ->
-            val b = object : JToggleButton(name) {
+            val button = object : JToggleButton(name) {
                 override fun paintComponent(graphics: java.awt.Graphics) {
                     val g = graphics.create() as java.awt.Graphics2D
                     g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
                     if (isSelected || model.isRollover) {
-                        g.color = if (isSelected) Color(0x383128) else Color(0x242C35)
-                        g.fillRoundRect(0, 0, width - 1, height - 1, 10, 10)
+                        g.color = if (isSelected) signal else Color(0x292E30)
+                        g.fillRoundRect(1, 1, width - 2, height - 2, 9, 9)
                     }
                     if (isFocusOwner) {
-                        g.color = muted
-                        g.drawRoundRect(1, 1, width - 3, height - 3, 10, 10)
+                        g.color = if (isSelected) Color(0x526015) else muted
+                        g.drawRoundRect(4, 4, width - 9, height - 9, 6, 6)
                     }
                     g.dispose()
                     super.paintComponent(graphics)
                 }
             }.apply {
-                isSelected = i == 0
-                alignmentX = LEFT_ALIGNMENT
+                alignmentX = CENTER_ALIGNMENT
                 icon = NavigationIcon(key)
-                iconTextGap = 11
-                margin = Insets(8, 10, 8, 10)
+                iconTextGap = 5
+                horizontalTextPosition = SwingConstants.CENTER
+                verticalTextPosition = SwingConstants.BOTTOM
+                horizontalAlignment = SwingConstants.CENTER
                 isContentAreaFilled = false
                 isBorderPainted = false
                 isFocusPainted = false
                 isOpaque = false
-                addChangeListener { foreground = if (isSelected) amber else ink }
-                horizontalAlignment = SwingConstants.LEFT
-                maximumSize = Dimension(Int.MAX_VALUE, 42)
-                font = AppType.body(14, true)
-                putClientProperty("JButton.buttonType", "borderless")
+                border = pad(5, 1)
+                maximumSize = Dimension(Int.MAX_VALUE, 55)
+                preferredSize = Dimension(70, 55)
+                font = AppType.body(12, true)
+                addChangeListener { foreground = if (isSelected) ground else muted }
+                isSelected = i == 0
+                foreground = if (isSelected) ground else muted
                 addActionListener { show(key) }
             }
-            group.add(b)
-            navButtons[key] = b
-            panel.add(b)
-            panel.add(Box.createVerticalStrut(4))
+            group.add(button)
+            navButtons[key] = button
+            panel.add(button)
+            panel.add(Box.createVerticalStrut(6))
         }
-        panel.add(Box.createVerticalGlue())
-        panel.add(connection)
-        panel.add(Box.createVerticalStrut(6))
-        panel.add(voiceNote)
         return panel
     }
 
@@ -252,6 +252,7 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
     private fun applyLayout() {
         extendedState = NORMAL
         sideNav.isVisible = !compact
+        statusBar.isVisible = !compact
         if (isAlwaysOnTopSupported) isAlwaysOnTop = compact && pinned
         minimumSize = if (compact) Dimension(386, 325) else Dimension(1000, 680)
         if (compact) {
@@ -540,7 +541,8 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
     private fun ui(block: () -> Unit) = SwingUtilities.invokeLater(block)
 
     override fun connection(text: String, connected: Boolean) = ui {
-        connection.text = "<html>● $text</html>"
+        connection.text = "● $text"
+        connection.toolTipText = text
         connection.foreground = if (connected) Look.Good else Look.Muted
         drive.connection(text)
     }
@@ -564,7 +566,7 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
         drive.status(listOfNotNull(status.corner, status.text).joinToString(" · "), status.praise, status.dim)
     }
 
-    override fun voiceNote(text: String) = ui { voiceNote.text = "<html>$text</html>" }
+    override fun voiceNote(text: String) = ui { voiceNote.text = text; voiceNote.toolTipText = text }
 
     override fun sessionsChanged() = refreshSessions()
 }

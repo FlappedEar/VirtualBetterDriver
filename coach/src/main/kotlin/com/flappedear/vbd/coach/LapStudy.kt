@@ -57,6 +57,8 @@ data class StudySector(
     val endMeters: Double,
     val mine: Double?,
     val reference: Double?,
+    /** The Corner Analyzer's measured minimum on the studied lap, only when it resolved a location. */
+    val minimumSpeed: ChartPoint? = null,
 ) {
     /** Studied lap minus reference (positive: lost); null without both. */
     val diff: Double? get() = if (mine != null && reference != null) mine - reference else null
@@ -142,6 +144,7 @@ internal fun lapStudy(analysis: SessionAnalysis, session: TelemetrySession, mine
     )
     val times = analysis.lapTimes
     val sectors = analysis.segments?.segments.orEmpty().map { seg ->
+        val minimum = analysis.cornerMetrics[seg.id]?.getOrNull(mine)?.speeds?.minimum
         StudySector(
             id = seg.id,
             name = seg.name,
@@ -150,6 +153,7 @@ internal fun lapStudy(analysis: SessionAnalysis, session: TelemetrySession, mine
             endMeters = seg.endProgressMeters,
             mine = times.getOrNull(mine)?.sector(seg.id)?.seconds,
             reference = times.getOrNull(reference)?.sector(seg.id)?.seconds,
+            minimumSpeed = minimum?.value?.let { speed -> ChartPoint(minimum.progressMeters, speed) },
         )
     }
     val map = mineMap ?: refMap

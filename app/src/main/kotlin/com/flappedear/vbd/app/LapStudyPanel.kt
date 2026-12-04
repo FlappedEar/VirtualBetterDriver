@@ -121,7 +121,8 @@ private class TrackView(private val state: StudyState, private val onCorner: (St
     private var labels: List<Pair<StudySector, java.awt.geom.Point2D.Float>> = emptyList()
 
     init {
-        preferredSize = Dimension(10, 237)
+        preferredSize = Dimension(10, 290)
+        toolTipText = "Najedź na linię, aby porównać ten sam punkt na wykresach"
         state.listen { repaint() }
         val mouse = object : MouseAdapter() {
             override fun mouseMoved(e: MouseEvent) {
@@ -133,8 +134,16 @@ private class TrackView(private val state: StudyState, private val onCorner: (St
                 val near = s.mine.line.flatten()
                     .filter { state.inWindow(it.distanceMeters) != null }
                     .minByOrNull { hypot(f.x(it.eastMeters) - e.x.toDouble(), f.y(it.northMeters) - e.y.toDouble()) }
-                if (near != null && hypot(f.x(near.eastMeters) - e.x.toDouble(), f.y(near.northMeters) - e.y.toDouble()) < 40) {
-                    state.cursor = near.distanceMeters
+                val distance = near?.takeIf { hypot(f.x(it.eastMeters) - e.x.toDouble(), f.y(it.northMeters) - e.y.toDouble()) < 40 }?.distanceMeters
+                if (state.cursor != distance) {
+                    state.cursor = distance
+                    state.changed()
+                }
+            }
+
+            override fun mouseExited(e: MouseEvent) {
+                if (state.cursor != null) {
+                    state.cursor = null
                     state.changed()
                 }
             }
@@ -151,16 +160,22 @@ private class TrackView(private val state: StudyState, private val onCorner: (St
         val g = graphics.create() as Graphics2D
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
-        g.color = analysisGround
-        g.fillRoundRect(0, 0, width, height, 12, 12)
-        g.color = Color(0x263039)
-        for (x in 12 until width step 20) for (y in 12 until height step 20) g.fillRect(x, y, 1, 1)
+        g.color = paper
+        g.fillRect(0, 0, width, height)
+        val plotBottom = height - 31
+        fun grid(step: Int, color: Color) {
+            g.color = color
+            for (x in 0 until width step step) g.drawLine(x, 0, x, plotBottom)
+            for (y in 0 until plotBottom step step) g.drawLine(0, y, width, y)
+        }
+        grid(12, Color(0xDCE0D5))
+        grid(60, Color(0xD0D6CA))
         frame = null
         labels = emptyList()
         val s = state.study
         val mine = s?.mine?.line.orEmpty()
         if (s == null || mine.flatten().isEmpty()) {
-            g.color = muted
+            g.color = printMuted
             g.font = AppType.body(12)
             g.drawString(if (s == null) state.emptyText else "Brak danych pozycji", 12, height / 2)
             g.dispose()
@@ -170,7 +185,7 @@ private class TrackView(private val state: StudyState, private val onCorner: (St
         val east = (if (state.focus == null) s.outline.map { it.eastMeters } else emptyList()) + inView.map { it.eastMeters }
         val north = (if (state.focus == null) s.outline.map { it.northMeters } else emptyList()) + inView.map { it.northMeters }
         if (east.isEmpty()) {
-            g.color = muted
+            g.color = printMuted
             g.font = AppType.body(12)
             g.drawString("Brak danych pozycji na tym odcinku", 12, height / 2)
             g.dispose()
@@ -179,7 +194,7 @@ private class TrackView(private val state: StudyState, private val onCorner: (St
         val margin = if (state.focus == null) 0.0 else 15.0
         val f = MapFrame(
             (east.min() - margin)..(east.max() + margin), (north.min() - margin)..(north.max() + margin),
-            width.toFloat(), (height - 18).toFloat(), 22f,
+            width.toFloat(), plotBottom.toFloat(), 23f,
         )
         frame = f
         // The track: the session's axis as a band about 12 m wide, as the line sits on the road.
@@ -189,10 +204,13 @@ private class TrackView(private val state: StudyState, private val onCorner: (St
             s.outline.drop(1).forEach { p.lineTo(f.x(it.eastMeters), f.y(it.northMeters)) }
             if (s.closed) p.closePath()
             val road = (12 * f.scale).toFloat().coerceIn(7f, 60f)
-            g.color = Color(0x45535D)
-            g.stroke = solid(road + 2f)
+            g.color = Color(0xADB5AB)
+            g.stroke = solid(road + 8f)
             g.draw(p)
-            g.color = Color(0x252F38)
+            g.color = paper
+            g.stroke = solid(road + 5f)
+            g.draw(p)
+            g.color = Color(0x46534F)
             g.stroke = solid(road)
             g.draw(p)
         }
@@ -201,10 +219,16 @@ private class TrackView(private val state: StudyState, private val onCorner: (St
         g.stroke = dashed
         for (run in s.reference.line) {
             if (state.focus == null) g.draw(path(f, run))
-            else for ((a, b) in run.zipWithNext()) {
-                if (state.inWindow(a.distanceMeters) != null && state.inWindow(b.distanceMeters) != null) {
-                    g.draw(java.awt.geom.Line2D.Float(f.x(a.eastMeters), f.y(a.northMeters), f.x(b.eastMeters), f.y(b.northMeters)))
+            else {
+                val visible = Path2D.Float()
+                var penDown = false
+                for (p in run) {
+                    if (state.inWindow(p.distanceMeters) == null) { penDown = false; continue }
+                    if (penDown) visible.lineTo(f.x(p.eastMeters), f.y(p.northMeters))
+                    else visible.moveTo(f.x(p.eastMeters), f.y(p.northMeters))
+                    penDown = true
                 }
+                g.draw(visible)
             }
         }
         // The studied lap, by time gained or lost per 100 m.
@@ -220,20 +244,99 @@ private class TrackView(private val state: StudyState, private val onCorner: (St
                 g.drawLine(f.x(a.eastMeters).toInt(), f.y(a.northMeters).toInt(), f.x(b.eastMeters).toInt(), f.y(b.northMeters).toInt())
             }
         }
+        state.focus?.let { sector ->
+            direction(g, f, s, sector.startMeters)
+            direction(g, f, s, sector.endMeters)
+        }
         corners(g, f, s)
+        if (state.cursor == null) markMinimum(g, f, s)
         cursorDot(g, f, s)
-        // The key.
-        g.font = AppType.body(12)
-        var x = 12
-        val y = height - 12
-        for ((text, color) in listOf("Wzorzec" to referenceColor, "Zysk" to mint, "Strata" to coral)) {
+        // The map projects east to the right and north upwards. The bar is calculated in metres.
+        g.color = paper
+        g.fillRect(0, plotBottom, width, height - plotBottom)
+        g.color = Color(0xC2C9BE)
+        g.drawLine(0, plotBottom, width, plotBottom)
+        g.font = AppType.body(11, true)
+        val base = height - 12
+        var x = 14
+        for ((key, color) in listOf("Wzorzec" to referenceColor, "Zysk" to mint, "Strata" to coral)) {
+            g.color = printInk
+            g.fillRoundRect(x, base - 7, 18, 8, 3, 3)
             g.color = color
-            g.fillRoundRect(x, y - 8, 10, 10, 3, 3)
-            g.color = muted
-            g.drawString(text, x + 14, y + 1)
-            x += 26 + g.fontMetrics.stringWidth(text)
+            g.stroke = if (key == "Wzorzec") dashed else solid(2f)
+            g.drawLine(x + 2, base - 3, x + 15, base - 3)
+            g.color = printInk
+            g.drawString(key, x + 22, base + 1)
+            x += 32 + g.fontMetrics.stringWidth(key)
+        }
+        val meters = listOf(1, 2, 5, 10, 20, 50, 100, 200, 500, 1000).lastOrNull { it * f.scale <= 68 }
+        if (meters != null) {
+            val end = width - 16
+            val start = end - (meters * f.scale).toInt()
+            val caption = "$meters m"
+            if (start - g.fontMetrics.stringWidth(caption) - 8 > x) {
+                g.color = printInk
+                g.stroke = solid(1.5f)
+                g.drawLine(start, base, end, base)
+                g.drawLine(start, base, start, base - 4)
+                g.drawLine(end, base, end, base - 4)
+                g.drawString(caption, start - 6 - g.fontMetrics.stringWidth(caption), base + 2)
+            }
         }
         g.dispose()
+    }
+
+    private fun markMinimum(g: Graphics2D, f: MapFrame, study: LapStudy) {
+        val minimum = state.focus?.minimumSpeed ?: return
+        val location = onMap(study.mine.line, minimum.distanceMeters) ?: return
+        val x = f.x(location.x).toInt()
+        val y = f.y(location.y).toInt()
+        val caption = "Min. ${kotlin.math.round(minimum.value).toInt()} km/h"
+        g.font = AppType.body(12, true)
+        val w = g.fontMetrics.stringWidth(caption) + 18
+        val bx = (if (x > width / 2) x - w - 35 else x + 35).coerceIn(5, (width - w - 5).coerceAtLeast(5))
+        val by = (y + 22).coerceIn(5, (height - 60).coerceAtLeast(5))
+        g.color = printInk
+        g.stroke = solid(1.4f)
+        g.drawLine(x, y, if (bx > x) bx else bx + w, by + 11)
+        g.fillRoundRect(bx, by, w, 23, 6, 6)
+        g.fillOval(x - 5, y - 5, 10, 10)
+        g.color = signal
+        g.fillOval(x - 3, y - 3, 6, 6)
+        g.drawString(caption, bx + 9, by + 16)
+    }
+
+    /** Locate a measurement only between neighbouring fixes of the same continuous GPS run. */
+    private fun onMap(line: List<List<MapPoint>>, meters: Double): java.awt.geom.Point2D.Double? {
+        for (run in line) {
+            for (i in run.indices) {
+                val a = run[i]
+                if (a.distanceMeters == meters) return java.awt.geom.Point2D.Double(a.eastMeters, a.northMeters)
+                val b = run.getOrNull(i + 1) ?: continue
+                if (meters <= a.distanceMeters || meters >= b.distanceMeters) continue
+                val t = (meters - a.distanceMeters) / (b.distanceMeters - a.distanceMeters)
+                return java.awt.geom.Point2D.Double(a.eastMeters + t * (b.eastMeters - a.eastMeters),
+                    a.northMeters + t * (b.northMeters - a.northMeters))
+            }
+        }
+        return null
+    }
+
+    private fun direction(g: Graphics2D, f: MapFrame, study: LapStudy, meters: Double) {
+        val here = onMap(study.mine.line, meters) ?: return
+        val ahead = onMap(study.mine.line, meters + 2.0) ?: return
+        if (ahead.distance(here) < 0.1) return
+        val arrow = g.create() as Graphics2D
+        arrow.translate(f.x(here.x).toDouble(), f.y(here.y).toDouble())
+        arrow.rotate(kotlin.math.atan2(here.y - ahead.y, ahead.x - here.x))
+        val shape = Path2D.Float().apply { moveTo(-4f, -4f); lineTo(4f, 0f); lineTo(-4f, 4f) }
+        arrow.color = printInk
+        arrow.stroke = solid(4f)
+        arrow.draw(shape)
+        arrow.color = ink
+        arrow.stroke = solid(1.7f)
+        arrow.draw(shape)
+        arrow.dispose()
     }
 
     private fun path(f: MapFrame, run: List<MapPoint>): Path2D.Float {
@@ -255,7 +358,7 @@ private class TrackView(private val state: StudyState, private val onCorner: (St
             val text = shortName(c.name)
             val w = g.fontMetrics.stringWidth(text) + 10
             val focused = state.focus?.id == sector.id
-            g.color = if (focused) amber else surface
+            g.color = if (focused) signal else printInk
             g.fillRoundRect((x - w / 2).toInt(), (y - 9).toInt(), w, 18, 9, 9)
             g.color = if (focused) ground else ink
             g.drawString(text, x - w / 2 + 5, y + 4)
@@ -288,7 +391,7 @@ private class TrackView(private val state: StudyState, private val onCorner: (St
         val bx = (x - w / 2).coerceIn(4, (width - w - 4).coerceAtLeast(4))
         val by = (y - 44).coerceAtLeast(4)
         val color = if (delta > 0) coral else mint
-        g.color = Color(color.red, color.green, color.blue, 50)
+        g.color = printInk
         g.fillRoundRect(bx, by, w, 26, 10, 10)
         g.color = color
         g.drawString(text, bx + 8, by + 18)
@@ -304,6 +407,7 @@ private class ChartRow(
     val range: (List<Double>) -> ClosedFloatingPointRange<Double>,
     val format: (Double) -> String,
     val delta: Boolean = false,
+    val speed: Boolean = false,
 )
 
 /**
@@ -316,7 +420,7 @@ private class TraceCharts(private val state: StudyState, private val onCorner: (
     private val right = 10
     private val top = 22
     private val gap = 10
-    private val heights = listOf(100, 114, 55, 55, 62)
+    private val heights = listOf(112, 78, 55, 55, 62)
 
     private fun available(row: ChartRow) = row.mine.any { it.size > 1 } || row.reference.orEmpty().any { it.size > 1 }
 
@@ -372,12 +476,12 @@ private class TraceCharts(private val state: StudyState, private val onCorner: (
             return -top..top
         }
         return listOf(
-            ChartRow("Delta okr.", "s", s.delta, null, ::symmetric, { signed(it) }, delta = true),
             ChartRow("Prędkość", "km/h", s.mine.speed, s.reference.speed, { v ->
                 val lo = v.minOrNull() ?: 0.0
                 val hi = v.maxOrNull() ?: 1.0
                 (lo - 5).coerceAtLeast(0.0)..(hi + 5)
-            }, { String.format(Locale.ROOT, "%.0f", it) }),
+            }, { String.format(Locale.ROOT, "%.0f", it) }, speed = true),
+            ChartRow("Delta okr.", "s", s.delta, null, ::symmetric, { signed(it) }, delta = true),
             ChartRow("Gaz", "%", s.mine.throttle, s.reference.throttle, { 0.0..100.0 }, { String.format(Locale.ROOT, "%.0f", it) }),
             ChartRow("Hamulec", "%", s.mine.brake, s.reference.brake, { 0.0..100.0 }, { String.format(Locale.ROOT, "%.0f", it) }),
             ChartRow("Skręt", "°", s.mine.steering, s.reference.steering, ::symmetric, { String.format(Locale.ROOT, "%.0f", it) }),
@@ -441,7 +545,17 @@ private class TraceCharts(private val state: StudyState, private val onCorner: (
     }
 
     private fun chart(g: Graphics2D, row: ChartRow, top: Int, h: Int, x: (Double) -> Float, cursorX: Float?) {
-        val mine = windowRuns(state, row.mine)
+        val minimum = if (row.speed) state.focus?.minimumSpeed else null
+        val mine = windowRuns(state, row.mine).map { run ->
+            // The curve is downsampled. Keep the analyzer's measurement on the curve, never across a gap.
+            val distance = minimum?.let { state.inWindow(it.distanceMeters) }
+            if (minimum == null || distance == null || distance !in run.first().distanceMeters..run.last().distanceMeters) run
+            else {
+                val point = ChartPoint(distance, minimum.value)
+                val i = run.binarySearchBy(distance) { it.distanceMeters }
+                run.toMutableList().apply { if (i < 0) add(-i - 1, point) else set(i, point) }
+            }
+        }
         val reference = row.reference?.let { windowRuns(state, it) }.orEmpty()
         val values = (mine + reference).flatten().map { it.value }
         val r = row.range(values)
@@ -474,10 +588,21 @@ private class TraceCharts(private val state: StudyState, private val onCorner: (
             moveTo(x(run[0].distanceMeters), y(run[0].value))
             run.drop(1).forEach { lineTo(x(it.distanceMeters), y(it.value)) }
         }
+        if (row.speed) {
+            for (run in mine) {
+                val area = path(run)
+                area.lineTo(x(run.last().distanceMeters), (top + h).toFloat())
+                area.lineTo(x(run.first().distanceMeters), (top + h).toFloat())
+                area.closePath()
+                g.paint = java.awt.GradientPaint(0f, top.toFloat(), Color(125, 213, 244, 83),
+                    0f, (top + h).toFloat(), Color(125, 213, 244, 6))
+                g.fill(area)
+            }
+        }
         g.color = referenceColor
         g.stroke = dashed
         reference.forEach { g.draw(path(it)) }
-        g.stroke = solid(if (row.delta) 2f else 1.6f)
+        g.stroke = solid(if (row.speed) 2.4f else 2f)
         for (run in mine) {
             val p = path(run)
             if (row.delta) {
@@ -497,12 +622,25 @@ private class TraceCharts(private val state: StudyState, private val onCorner: (
                 g.draw(p)
             }
         }
+        if (minimum != null && state.cursor == null) {
+            state.inWindow(minimum.distanceMeters)?.let { d ->
+                if (mine.any { d in it.first().distanceMeters..it.last().distanceMeters }) {
+                    val px = x(d).toInt()
+                    val py = y(minimum.value).toInt()
+                    g.color = ground
+                    g.fillOval(px - 5, py - 5, 10, 10)
+                    g.color = signal
+                    g.stroke = solid(2f)
+                    g.drawOval(px - 4, py - 4, 8, 8)
+                }
+            }
+        }
         g.clip = clip
         // The values at the mouse, top right of the chart.
-        val at = state.cursor ?: return
+        val at = state.cursor?.let(state::inWindow) ?: return
         if (cursorX == null) return
-        val a = valueAt(row.mine, at)
-        val b = row.reference?.let { valueAt(it, at) }
+        val a = valueAt(mine, at)
+        val b = valueAt(reference, at)
         g.font = AppType.figure(14)
         val parts = listOfNotNull(
             a?.let { (if (row.delta) row.format(it) else "Ty ${row.format(it)}") to if (row.delta) (if (it > 0) coral else mint) else mineColor },
@@ -628,6 +766,8 @@ internal class LapStudyPanel(private val reviewed: ReviewedReport, private val o
     private var asked: Pair<Int, Int>? = null
 
     private val page = Page()
+    private val mapTitle = panel(BorderLayout())
+    private val goal = panel(BorderLayout())
     private val evidence = panel(BorderLayout())
     private val feature = panel(BorderLayout()).apply { alignmentX = LEFT_ALIGNMENT }
     private var cornerMode = false
@@ -645,12 +785,18 @@ internal class LapStudyPanel(private val reviewed: ReviewedReport, private val o
 
     init {
         background = analysisGround
-        page.add(feature)
         val leftColumn = object : JPanel(BorderLayout(0, 10)) {
             override fun getPreferredSize() = Dimension(1, super.getPreferredSize().height)
         }.apply {
             isOpaque = false
-            add(Card("Mapa toru", rule, TrackView(state, ::pick)), BorderLayout.NORTH)
+            add(panel(BorderLayout(0, 10)).apply {
+                add(JPanel(BorderLayout()).apply {
+                    background = paper
+                    add(mapTitle, BorderLayout.NORTH)
+                    add(TrackView(state, ::pick))
+                })
+                add(goal, BorderLayout.SOUTH)
+            }, BorderLayout.NORTH)
             add(Card("Czasy odcinków", rule, JScrollPane(SectorTable(state, ::pick)).apply {
                 border = null
                 isOpaque = false
@@ -671,7 +817,10 @@ internal class LapStudyPanel(private val reviewed: ReviewedReport, private val o
             override fun getPreferredSize() = Dimension(1, super.getPreferredSize().height)
         }.apply {
             isOpaque = false
-            add(chartCard, BorderLayout.NORTH)
+            add(panel(BorderLayout()).apply {
+                add(feature, BorderLayout.NORTH)
+                add(chartCard)
+            }, BorderLayout.NORTH)
             add(evidence)
         }
         page.add(panel(java.awt.GridBagLayout()).apply {
@@ -680,7 +829,7 @@ internal class LapStudyPanel(private val reviewed: ReviewedReport, private val o
                 gridy = 0
                 anchor = java.awt.GridBagConstraints.NORTH
                 fill = java.awt.GridBagConstraints.HORIZONTAL
-                weightx = 0.43
+                weightx = 0.51
                 insets = java.awt.Insets(0, 0, 0, 10)
             }
             // Only the available width determines the split, including at the minimum window size.
@@ -689,7 +838,7 @@ internal class LapStudyPanel(private val reviewed: ReviewedReport, private val o
             charts.minimumSize = Dimension(1, 1)
             add(leftColumn, c)
             c.gridx = 1
-            c.weightx = 0.57
+            c.weightx = 0.49
             c.insets = java.awt.Insets(0, 0, 0, 0)
             add(charts, c)
         })
@@ -752,7 +901,10 @@ internal class LapStudyPanel(private val reviewed: ReviewedReport, private val o
         val corner = study.corners.firstOrNull { SessionReports.polishName(it.name) == name }
         pendingCorner = null
         focus(corner)
-        if (corner == null) status.text = "$name nie ma wyznaczonego odcinka dla tej pary okrążeń."
+        if (corner == null) {
+            status.text = "$name nie ma wyznaczonego odcinka dla tej pary okrążeń."
+            status.isVisible = true
+        }
     }
 
     /** Shows timed lap [index] against the reference picked. */
@@ -766,8 +918,9 @@ internal class LapStudyPanel(private val reviewed: ReviewedReport, private val o
                 list: JList<*>?, value: Any?, index: Int, selected: Boolean, focus: Boolean,
             ): Component = super.getListCellRendererComponent(list, value, index, selected, focus).also {
                 val lap = value as? ReviewLap ?: return@also
-                text = "Okr. ${lap.number}  (${SessionReports.lapTime(lap.seconds)})" +
-                    if (lap.fastest) "  najlepsze" else if (!lap.counts) "  nie liczy się" else ""
+                val note = if (lap.fastest) "najlepsze" else if (!lap.counts) "nie liczy się" else ""
+                text = "Okr. ${lap.number}  ·  ${SessionReports.lapTime(lap.seconds)}"
+                if (note.isNotEmpty() && (index >= 0 || !lap.counts)) text += "  ·  $note"
             }
         }
         maximumSize = Dimension(240, preferredSize.height)
@@ -789,15 +942,15 @@ internal class LapStudyPanel(private val reviewed: ReviewedReport, private val o
     }
 
     private fun controls() = panel(BorderLayout(0, 8)).apply {
-        border = javax.swing.BorderFactory.createEmptyBorder(12, 24, 0, 24)
-        fun field(title: String, input: JComponent, color: Color) = panel(BorderLayout(0, 5)).apply {
-            add(label(title, 12, color, true), BorderLayout.NORTH)
+        border = javax.swing.BorderFactory.createEmptyBorder(12, 20, 0, 20)
+        fun field(title: String, input: JComponent, color: Color) = panel(BorderLayout(8, 0)).apply {
+            add(label(title, 12, color, true), BorderLayout.WEST)
             add(input)
         }
         add(panel(GridLayout(1, 3, 10, 0)).apply {
-            add(field("Analizowane okrążenie", mineBox, mineColor))
-            add(field("Okrążenie odniesienia", referenceBox, referenceColor))
-            add(field("Fragment toru", panel(BorderLayout(4, 0)).apply {
+            add(field("Przejazd", mineBox, mineColor))
+            add(field("Wzorzec", referenceBox, referenceColor))
+            add(field("Odcinek", panel(BorderLayout(4, 0)).apply {
                 add(cornerBox)
                 add(panel(GridLayout(1, 2, 2, 0)).apply { add(back); add(forward) }, BorderLayout.EAST)
             }, muted))
@@ -814,6 +967,12 @@ internal class LapStudyPanel(private val reviewed: ReviewedReport, private val o
     private fun refreshFeature() {
         val s = state.study
         val c = state.focus
+        mapTitle.removeAll()
+        mapTitle.add(mapHeading(s, c))
+        goal.removeAll()
+        val advice = if (cornerMode && c != null) cornerGoal(reviewed.report, c) else null
+        goal.isVisible = advice != null
+        advice?.let { goal.add(it) }
         feature.removeAll()
         evidence.removeAll()
         val story = c?.let { sec -> reviewed.report.lessons?.corners?.firstOrNull { it.name == SessionReports.polishName(sec.name) } }
@@ -832,10 +991,12 @@ internal class LapStudyPanel(private val reviewed: ReviewedReport, private val o
         }
         feature.isVisible = cornerMode
         if (cornerMode) {
-            if (s != null && c != null) feature.add(cornerFocus(s, c, reviewed.report))
+            if (s != null && c != null) feature.add(sectorResult(s, c))
             else feature.add(Card("Analiza zakrętów", rule, text(
                 if (asked != null && !cache.containsKey(asked)) state.emptyText else "Dla tej pary okrążeń brakuje podziału na zakręty.", 14, muted)))
-            feature.border = javax.swing.BorderFactory.createEmptyBorder(0, 0, 12, 0)
+            feature.isOpaque = true
+            feature.background = Color(0x282E30)
+            feature.border = javax.swing.BorderFactory.createMatteBorder(0, 0, 1, 0, rule)
         }
         val index = cornerBox.selectedIndex
         back.isEnabled = index > 1
@@ -882,6 +1043,7 @@ internal class LapStudyPanel(private val reviewed: ReviewedReport, private val o
         state.cursor = null
         state.emptyText = "Przygotowywanie porównania…"
         status.text = state.emptyText
+        status.isVisible = true
         updateCorners(null)
         state.changed()
         Thread({
@@ -897,8 +1059,9 @@ internal class LapStudyPanel(private val reviewed: ReviewedReport, private val o
         status.text = when {
             study == null -> "Tych okrążeń nie da się porównać po dystansie"
             mineBox.selectedIndex == referenceBox.selectedIndex -> "To samo okrążenie: wybierz inne do porównania"
-            else -> "Najedź na mapę lub wykres, aby porównać ten sam punkt przejazdu."
+            else -> ""
         }
+        status.isVisible = status.text.isNotEmpty()
         state.emptyText = "Brak porównania dla tej pary"
         state.study = study
         state.focus = if (cornerMode) preferredCorner() else null

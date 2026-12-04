@@ -57,8 +57,6 @@ internal fun digits(text: String, size: Int, color: Color = ink) = label(text, s
 internal fun panel(layout: java.awt.LayoutManager) = JPanel(layout).apply { isOpaque = false }
 internal fun pad(y: Int, x: Int) = BorderFactory.createEmptyBorder(y, x, y, x)
 
-internal fun brandIcon(): Icon = Mark(Symbol.BRAND, amber)
-
 private enum class Symbol { BRAND, SOUND, MUTED, PIN, EXPAND, SHRINK }
 
 private class Mark(val symbol: Symbol, val color: Color) : Icon {

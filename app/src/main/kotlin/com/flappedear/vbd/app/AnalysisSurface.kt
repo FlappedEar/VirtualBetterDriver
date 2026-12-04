@@ -17,8 +17,6 @@ import java.awt.event.MouseEvent
 import java.awt.geom.Ellipse2D
 import java.awt.geom.Path2D
 import javax.swing.BorderFactory
-import javax.swing.Box
-import javax.swing.BoxLayout
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JToggleButton
@@ -26,9 +24,13 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-internal val analysisGround = Color(0x12171D)
-private val tile = Color(0x1C232B)
-private val edge = Color(0x333C46)
+internal val analysisGround = Color(0x16191B)
+internal val signal = Color(0xDBF65E)
+internal val paper = Color(0xE2E4DA)
+internal val printInk = Color(0x202723)
+internal val printMuted = Color(0x515C56)
+private val tile = Color(0x202427)
+private val edge = Color(0x393E40)
 
 internal class NavigationIcon(private val page: String) : javax.swing.Icon {
     override fun getIconWidth() = 18
@@ -37,7 +39,7 @@ internal class NavigationIcon(private val page: String) : javax.swing.Icon {
         val g = graphics.create() as Graphics2D
         g.translate(x, y)
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        g.color = if ((c as? JToggleButton)?.isSelected == true) amber else muted
+        g.color = c.foreground
         g.stroke = BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
         when (page) {
             "drive" -> {
@@ -65,69 +67,94 @@ internal class NavigationIcon(private val page: String) : javax.swing.Icon {
 }
 
 internal fun analysisTab(name: String, action: () -> Unit) = object : JToggleButton(name) {
-    override fun paintComponent(g: Graphics) {
-        super.paintComponent(g)
-        if (isSelected) {
-            g.color = amber
-            g.fillRoundRect(7, height - 3, width - 14, 3, 3, 3)
+    override fun paintComponent(graphics: Graphics) {
+        val g = graphics.create() as Graphics2D
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        if (isSelected || model.isRollover) {
+            g.color = if (isSelected) Color(0x3B422C) else tile
+            g.fillRoundRect(0, 1, width - 1, height - 2, 8, 8)
         }
+        if (isFocusOwner) {
+            g.color = muted
+            g.drawRoundRect(1, 2, width - 3, height - 4, 8, 8)
+        }
+        g.dispose()
+        super.paintComponent(graphics)
     }
 }.apply {
-    putClientProperty("JButton.buttonType", "toolBarButton")
     isContentAreaFilled = false
-    font = AppType.body(14, true)
-    border = pad(11, 10)
-    addChangeListener { foreground = if (isSelected) ink else muted }
+    isBorderPainted = false
+    isFocusPainted = false
+    isOpaque = false
+    font = AppType.body(13, true)
+    border = pad(8, 10)
+    foreground = muted
+    addChangeListener { foreground = if (isSelected) signal else muted }
     addActionListener { action() }
 }
 
-internal open class AnalysisSurface(private val featured: Boolean = false) : JPanel(BorderLayout(0, 10)) {
+internal open class AnalysisSurface : JPanel(BorderLayout(0, 10)) {
     init {
         isOpaque = false
-        alignmentX = LEFT_ALIGNMENT
+        alignmentX = java.awt.Component.LEFT_ALIGNMENT
         border = pad(16, 18)
     }
 
     override fun paintComponent(graphics: Graphics) {
         val g = graphics.create() as Graphics2D
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        g.paint = if (featured) GradientPaint(0f, 0f, Color(0x322F28), width.toFloat(), height.toFloat(), Color(0x1C262B)) else tile
-        g.fillRoundRect(0, 0, width - 1, height - 1, 16, 16)
-        g.color = if (featured) Color(0x514A3A) else edge
-        g.drawRoundRect(0, 0, width - 1, height - 1, 16, 16)
+        g.color = tile
+        g.fillRoundRect(0, 0, width - 1, height - 1, 10, 10)
+        g.color = edge
+        g.drawRoundRect(0, 0, width - 1, height - 1, 10, 10)
         g.dispose()
     }
 }
 
 /** FBBD-506: times and their lap-to-lap context share one visual scale. */
 internal fun timingOverview(r: SessionReport, openLap: (Int) -> Unit): JComponent {
-    val clock = panel(BorderLayout(22, 0))
     val best = r.laps.firstOrNull { it.fastest }
-    val heading = JPanel().apply {
+    val ticket = object : JPanel(BorderLayout(0, 0)) {
+        override fun paintComponent(graphics: Graphics) {
+            val g = graphics.create() as Graphics2D
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g.color = signal
+            val plate = Path2D.Float().apply {
+                moveTo(0f, 0f); lineTo(width.toFloat(), 0f)
+                lineTo(width - 23f, height.toFloat()); lineTo(0f, height.toFloat()); closePath()
+            }
+            g.fill(plate)
+            g.dispose()
+        }
+    }.apply {
         isOpaque = false
-        layout = BoxLayout(this, BoxLayout.Y_AXIS)
-        add(label("Najlepsze okrążenie", 14, ink, true))
-        add(Box.createVerticalStrut(7))
-        val time = r.bestLapSeconds?.let(SessionReports::lapTime) ?: "—"
-        add(digits(time, 46, amber))
-        add(Box.createVerticalStrut(3))
-        add(label(best?.let { "Okrążenie ${it.number}" } ?: "Brak zaliczonego czasu", 12, muted))
+        border = BorderFactory.createEmptyBorder(12, 20, 14, 47)
+        add(label("Najlepsze okrążenie", 14, printInk, true), BorderLayout.NORTH)
+        add(digits(r.bestLapSeconds?.let(SessionReports::lapTime) ?: "—", 59, printInk).apply {
+            font = AppType.race(59)
+            border = pad(0, 3)
+        })
+        add(label(best?.let { "Okrążenie ${it.number}" } ?: "Brak zaliczonego czasu", 13, printInk), BorderLayout.SOUTH)
     }
-    clock.add(heading, BorderLayout.WEST)
-    clock.add(LapTrend(r.laps, openLap))
-    fun metric(name: String, value: String, tip: String) = panel(BorderLayout(0, 3)).apply {
+    fun metric(name: String, value: String, tip: String) = panel(BorderLayout(6, 0)).apply {
         add(label(name, 12, muted), BorderLayout.NORTH)
-        add(digits(value, 24))
+        add(digits(value, 25))
         toolTipText = tip
     }
     val metrics = panel(GridLayout(1, 3, 12, 0)).apply {
-        border = BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, edge), BorderFactory.createEmptyBorder(11, 0, 0, 0))
+        border = BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, edge),
+            BorderFactory.createEmptyBorder(8, 20, 9, 15))
         add(metric("Teoretyczne", r.theoreticalBestSeconds?.let(SessionReports::lapTime) ?: "—", "Suma najlepszych odcinków tej sesji"))
         add(metric("Typowe", r.typicalLapSeconds?.let(SessionReports::lapTime) ?: "—", "Mediana czasów. Rozrzut: ${r.lapSpreadSeconds?.let(SessionReports::seconds) ?: "—"}"))
         add(metric("Zaliczone okrążenia", "${r.laps.count { it.counts }} / ${r.laps.size}", "Zaliczone spośród wszystkich zmierzonych okrążeń"))
     }
-    return AnalysisSurface(true).apply {
-        add(clock)
+    return JPanel(BorderLayout()).apply {
+        background = tile
+        alignmentX = java.awt.Component.LEFT_ALIGNMENT
+        add(panel(BorderLayout(18, 0)).apply {
+            add(ticket, BorderLayout.WEST)
+            add(panel(BorderLayout()).apply { border = pad(13, 14); add(LapTrend(r.laps, openLap)) })
+        })
         add(metrics, BorderLayout.SOUTH)
         maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
     }
@@ -197,18 +224,31 @@ private class LapTrend(private val laps: List<ReviewLap>, private val open: (Int
             for ((n, i) in valid.withIndex()) {
                 if (n == 0 || valid[n - 1] + 1 != i) path.moveTo(x(i), y(i)) else path.lineTo(x(i), y(i))
             }
-            g.color = mint
+            // Fill each uninterrupted run separately, keeping excluded laps as gaps.
+            var start = 0
+            for (end in valid.indices) {
+                if (end != valid.lastIndex && valid[end + 1] == valid[end] + 1) continue
+                val fill = Path2D.Float()
+                fill.moveTo(x(valid[start]), bottom.toFloat())
+                for (j in start..end) fill.lineTo(x(valid[j]), y(valid[j]))
+                fill.lineTo(x(valid[end]), bottom.toFloat())
+                fill.closePath()
+                g.paint = GradientPaint(0f, top.toFloat(), Color(219, 246, 94, 58), 0f, bottom.toFloat(), Color(219, 246, 94, 4))
+                g.fill(fill)
+                start = end + 1
+            }
+            g.color = signal
             g.stroke = BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
             g.draw(path)
             for (i in valid) {
                 val highlighted = laps[i].fastest || i == hover
                 val radius = if (highlighted) 4.5 else min(2.5, max(1.0, (width - right).toDouble() / laps.size / 4))
-                g.color = if (laps[i].fastest) amber else mint
+                g.color = if (laps[i].fastest) ink else signal
                 if (highlighted) {
                     g.color = Color(g.color.red, g.color.green, g.color.blue, 50)
                     g.fill(Ellipse2D.Double(x(i) - 8.0, y(i) - 8.0, 16.0, 16.0))
                 }
-                g.color = if (laps[i].fastest) amber else mint
+                g.color = if (laps[i].fastest) ink else signal
                 g.fill(Ellipse2D.Double(x(i) - radius, y(i) - radius, 2 * radius, 2 * radius))
             }
             g.color = muted

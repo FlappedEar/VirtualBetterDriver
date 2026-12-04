@@ -30,6 +30,12 @@ import javax.swing.SwingConstants
 
 /** Wrapped text in the driving view's type, for sentences that do not fit one line. */
 internal fun text(value: String, size: Int, color: Color = ink, bold: Boolean = false): JTextArea = object : JTextArea(value) {
+    override fun setBounds(x: Int, y: Int, width: Int, height: Int) {
+        val reflow = lineWrap && width > 0 && width != this.width
+        super.setBounds(x, y, width, height)
+        if (reflow) javax.swing.SwingUtilities.invokeLater { revalidate() }
+    }
+
     // Updating read-only prose must not scroll an enclosing analysis page to its caret.
     override fun scrollRectToVisible(rect: java.awt.Rectangle) {
         if (isFocusOwner) super.scrollRectToVisible(rect)
@@ -69,7 +75,7 @@ internal class Page : JPanel(), Scrollable {
         isOpaque = true
         background = analysisGround
         layout = BoxLayout(this, BoxLayout.Y_AXIS)
-        border = pad(16, 24)
+        border = pad(14, 20)
     }
 
     override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
@@ -98,12 +104,17 @@ internal class AnalysisPanel(
     private val coachTab = analysisTab("Raport coacha") { showTab(Coach) }
     private val sessionHeader = panel(BorderLayout())
     private val tabs = panel(FlowLayout(FlowLayout.LEFT, 5, 0)).apply {
-        border = BorderFactory.createEmptyBorder(0, 17, 0, 24)
+        border = pad(0, 0)
         val group = javax.swing.ButtonGroup()
         for (button in listOf(summaryTab, cornerTab, lapsTab, coachTab)) {
             group.add(button)
             add(button)
         }
+        add(Box.createHorizontalStrut(6))
+        add(JButton("Eksportuj VBO").apply {
+            toolTipText = "Zapisz sesję jako plik VBO"
+            addActionListener { reviewed?.report?.let { onExport(it.id, it.track) } }
+        })
     }
     private val summaryScroll = scroll(page)
     private var coachPage: JScrollPane? = null
@@ -114,7 +125,10 @@ internal class AnalysisPanel(
         add(panel(BorderLayout()).apply {
             border = BorderFactory.createMatteBorder(0, 0, 1, 0, rule)
             add(sessionHeader)
-            add(tabs, BorderLayout.SOUTH)
+            add(panel(java.awt.GridBagLayout()).apply {
+                border = javax.swing.BorderFactory.createEmptyBorder(0, 4, 0, 20)
+                add(tabs)
+            }, BorderLayout.EAST)
         }, BorderLayout.NORTH)
         body.add(summaryScroll, Summary)
         add(body)
@@ -200,7 +214,7 @@ internal class AnalysisPanel(
         page.add(timingOverview(report, ::openLap))
         page.add(Box.createVerticalStrut(14))
         val findings = column().apply {
-            add(Card("Plan na kolejny przejazd", amber, nextSteps(report)))
+            add(Card("Plan na kolejny przejazd", signal, nextSteps(report)))
             add(Box.createVerticalStrut(10))
             add(Card("Co poszło dobrze", mint, lines(report.good, "Brak wyraźnych plusów w tej sesji")))
             add(Box.createVerticalStrut(10))
@@ -239,24 +253,15 @@ internal class AnalysisPanel(
     }
 
     private fun header(report: SessionReport) = panel(BorderLayout(16, 0)).apply {
-        border = BorderFactory.createEmptyBorder(18, 24, 9, 24)
+        border = BorderFactory.createEmptyBorder(12, 22, 12, 4)
         add(column().apply {
-            add(label("ANALIZA SESJI", 10, mint, true))
-            add(Box.createVerticalStrut(4))
-            add(label(report.track ?: "Sesja bez toru", 32, ink, true).apply {
-                font = AppType.heading(32)
+            add(label(report.track ?: "Sesja bez toru", 29, ink, true).apply {
+                font = AppType.heading(29)
                 toolTipText = report.track
             })
-            add(Box.createVerticalStrut(3))
             add(label(listOfNotNull(report.car?.takeIf(String::isNotBlank),
-                SessionReports.sessionLabel(report.startUtcMillis)).joinToString("   ·   "), 13, muted))
+                SessionReports.sessionLabel(report.startUtcMillis)).joinToString("   ·   "), 12, muted))
         })
-        add(panel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
-            add(JButton("Eksportuj VBO").apply {
-                toolTipText = "Zapisz sesję jako plik VBO"
-                addActionListener { onExport(report.id, report.track) }
-            })
-        }, BorderLayout.EAST)
     }
 
     private fun lines(items: List<String>, empty: String) = column().apply {
@@ -273,16 +278,21 @@ internal class AnalysisPanel(
      */
     private fun clickable(body: JComponent, corner: String?): JComponent {
         if (corner == null || reviewed?.report?.laps.isNullOrEmpty()) return body
-        body.cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
-        body.toolTipText = "Przeanalizuj $corner"
-        body.addMouseListener(object : java.awt.event.MouseAdapter() {
+        val jump = object : java.awt.event.MouseAdapter() {
             override fun mouseClicked(e: java.awt.event.MouseEvent) {
                 if (javax.swing.SwingUtilities.isLeftMouseButton(e)) openCorner(corner)
             }
-        })
+        }
+        fun bind(component: JComponent) {
+            component.cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
+            component.toolTipText = "Przeanalizuj $corner"
+            component.addMouseListener(jump)
+            if (component is JPanel) component.components.filterIsInstance<JComponent>().forEach(::bind)
+        }
+        bind(body)
         val action = JButton("Zobacz").apply {
             putClientProperty("JButton.buttonType", "borderless")
-            foreground = amber
+            foreground = signal
             font = AppType.body(12, true)
             toolTipText = "Pokaż $corner na mapie i wykresach"
             accessibleContext.accessibleName = toolTipText
@@ -310,16 +320,27 @@ internal class AnalysisPanel(
         } else if (report.next.isEmpty()) {
             add(text("Za mało równych okrążeń, żeby wskazać zakręt. Przejedź kilka okrążeń więcej.", 13, muted))
         }
-        report.next.sortedByDescending { it.primary }.forEach { n ->
-            add(panel(BorderLayout(10, 0)).apply {
+        report.next.sortedByDescending { it.primary }.forEachIndexed { index, n ->
+            if (index > 0) add(Box.createVerticalStrut(9))
+            val content = panel(BorderLayout(12, 0)).apply {
                 alignmentX = LEFT_ALIGNMENT
-                add(label(n.name, if (n.primary) 21 else 15, ink, true))
-                n.time?.let { add(label(it, 12, muted), BorderLayout.EAST) }
-                maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
-            })
-            add(Box.createVerticalStrut(3))
-            add(clickable(text(n.what, 13), cornerIn(n.name) ?: cornerIn(n.what)))
-            add(Box.createVerticalStrut(10))
+                border = BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 3, 0, 0,
+                    if (n.primary) signal else rule), pad(3, 12))
+                add(panel(BorderLayout(0, 1)).apply {
+                    add(label(n.name, 22, ink, true).apply { font = AppType.heading(23) }, BorderLayout.NORTH)
+                    add(text(n.what, 14))
+                })
+                n.time?.let { time ->
+                    val value = time.removePrefix("do zyskania ")
+                    add(panel(BorderLayout()).apply {
+                        if (value != time) add(label("Do zyskania", 11, muted), BorderLayout.NORTH)
+                        add(label(value, 16, if (n.primary) signal else ink, true).apply {
+                            font = if (value.firstOrNull()?.isDigit() == true) AppType.figure(24) else AppType.body(13, true)
+                        })
+                    }, BorderLayout.EAST)
+                }
+            }
+            add(clickable(content, cornerIn(n.name) ?: cornerIn(n.what)))
         }
     }
 
@@ -394,7 +415,7 @@ internal class AnalysisPanel(
         return Card("Okrążenia", rule, panel(BorderLayout(0, 6)).apply {
             add(JScrollPane(list).apply {
                 border = null
-                preferredSize = Dimension(218, 32 * laps.size.coerceIn(2, 8))
+                preferredSize = Dimension(240, 32 * laps.size.coerceIn(2, 8))
             })
             add(label("Wybierz okrążenie do porównania", 11, muted), BorderLayout.SOUTH)
         })
@@ -418,10 +439,11 @@ internal class AnalysisPanel(
             number.preferredSize = Dimension(30, number.preferredSize.height)
             time.text = SessionReports.lapTime(value.seconds)
             time.foreground = when {
-                value.fastest -> amber
+                value.fastest -> signal
                 !value.counts -> muted
                 else -> ink
             }
+            change.foreground = if (value.fastest) signal else muted
             change.text = when {
                 value.fastest -> "najlepsze"
                 !value.counts -> "nie liczy się"

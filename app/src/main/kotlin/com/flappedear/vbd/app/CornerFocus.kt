@@ -16,44 +16,67 @@ import java.awt.RenderingHints
 import java.awt.geom.Path2D
 import javax.swing.JComponent
 
-/** A segment comparison uses the selected laps. The session's coaching advice has its own caption. */
-internal fun cornerFocus(study: LapStudy, corner: StudySector, report: SessionReport): JComponent {
-    val name = SessionReports.polishName(corner.name)
-    val feature = AnalysisSurface(true)
-    val numbers = panel(GridLayout(1, 3, 14, 0))
+/** FBBD-527. The difference is for this segment, distinct from the cumulative delta on the chart. */
+internal fun sectorResult(study: LapStudy, corner: StudySector): JComponent {
     val delta = corner.diff
-    fun metric(caption: String, value: String, color: Color) = panel(BorderLayout()).apply {
-        add(label(caption, 12, muted), BorderLayout.NORTH)
-        add(digits(value, 30, color))
+    val caption = when {
+        delta == null -> "Różnica czasu"
+        delta > 0.0005 -> "Strata w zakręcie"
+        delta < -0.0005 -> "Zysk w zakręcie"
+        else -> "Równo w zakręcie"
     }
-    numbers.add(metric("Okr. ${study.mine.number}", plain(corner.mine) + " s", mineColor))
-    numbers.add(metric("Okr. ${study.reference.number} · wzorzec", plain(corner.reference) + " s", referenceColor))
-    val result = when {
-        delta == null -> "Różnica" to muted
-        delta > 0.0005 -> "Strata" to coral
-        delta < -0.0005 -> "Zysk" to mint
-        else -> "Równo" to ink
+    val color = when {
+        delta == null -> muted
+        delta > 0.0005 -> coral
+        delta < -0.0005 -> mint
+        else -> ink
     }
-    numbers.add(metric(result.first, delta?.let { signed(it) + " s" } ?: "—", result.second))
-    feature.add(panel(BorderLayout(12, 0)).apply {
-        add(CornerLocator(study, corner), BorderLayout.WEST)
+    fun lap(caption: String, seconds: Double?, color: Color) = panel(BorderLayout(12, 0)).apply {
+        add(label(caption, 12, color, true))
+        add(digits(seconds?.let { plain(it) + " s" } ?: "—", 22), BorderLayout.EAST)
+    }
+    return panel(BorderLayout(14, 0)).apply {
+        border = pad(12, 16)
         add(panel(BorderLayout()).apply {
-            add(label(name, 34, ink, true).apply { font = AppType.heading(34) })
-            add(label("${corner.startMeters.toInt()}–${corner.endMeters.toInt()} m od startu", 12, muted), BorderLayout.SOUTH)
+            add(label(caption, 14, ink, true), BorderLayout.NORTH)
+            add(digits(delta?.let { signed(it) + " s" } ?: "—", 46, color).apply {
+                font = AppType.race(46)
+                border = pad(0, 3)
+            })
         })
-        add(numbers, BorderLayout.EAST)
+        add(panel(GridLayout(2, 1, 0, 1)).apply {
+            add(lap("Okr. ${study.mine.number}", corner.mine, mineColor))
+            add(lap("Okr. ${study.reference.number} · wzorzec", corner.reference, referenceColor))
+        }, BorderLayout.EAST)
+    }
+}
+
+internal fun mapHeading(study: LapStudy?, corner: StudySector?): JComponent = panel(BorderLayout(12, 0)).apply {
+    border = javax.swing.BorderFactory.createEmptyBorder(12, 18, 5, 16)
+    val name = corner?.let { SessionReports.polishName(it.name) } ?: "Mapa toru"
+    add(panel(BorderLayout()).apply {
+        add(label(name, 37, printInk, true).apply { font = AppType.race(37); border = pad(0, 3) })
+        val distance = when {
+            corner != null -> "${corner.startMeters.toInt()}–${corner.endMeters.toInt()} m od startu"
+            study != null -> "Długość okrążenia  ·  ${study.lengthMeters.toInt()} m"
+            else -> null
+        }
+        distance?.let { add(label(it, 12, printMuted), BorderLayout.SOUTH) }
     })
+    if (study != null && corner != null) add(CornerLocator(study, corner), BorderLayout.EAST)
+}
+
+internal fun cornerGoal(report: SessionReport, corner: StudySector): JComponent? {
+    val name = SessionReports.polishName(corner.name)
     val target = report.next.firstOrNull { it.name == name }?.what
         ?: report.lessons?.corners?.firstOrNull { it.name == name }?.lesson?.removePrefix("$name: ")
-    if (target != null) {
-        feature.add(panel(BorderLayout(12, 0)).apply {
-            border = javax.swing.BorderFactory.createCompoundBorder(
-                javax.swing.BorderFactory.createMatteBorder(1, 0, 0, 0, rule), pad(8, 0))
-            add(label("Cel na kolejny przejazd", 13, amber, true), BorderLayout.WEST)
-            add(text(target, 14))
-        }, BorderLayout.SOUTH)
+        ?: return null
+    return panel(BorderLayout(0, 4)).apply {
+        border = javax.swing.BorderFactory.createCompoundBorder(
+            javax.swing.BorderFactory.createMatteBorder(0, 3, 0, 0, signal), pad(4, 12))
+        add(label("Cel na kolejny przejazd", 13, signal, true), BorderLayout.NORTH)
+        add(text(target, 15, ink))
     }
-    return feature
 }
 
 /** The whole circuit remains visible as a locator while the main map zooms into the selected corner. */
@@ -75,10 +98,10 @@ private class CornerLocator(private val study: LapStudy, private val corner: Stu
             if (i == 0) line.moveTo(f.x(p.eastMeters), f.y(p.northMeters)) else line.lineTo(f.x(p.eastMeters), f.y(p.northMeters))
         }
         if (study.closed) line.closePath()
-        g.color = Color(0x78838A)
+        g.color = Color(0x7F8A7C)
         g.stroke = BasicStroke(1.7f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
         g.draw(line)
-        g.color = amber
+        g.color = printInk
         g.stroke = BasicStroke(3.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
         for (run in study.mine.line) {
             val part = Path2D.Float()

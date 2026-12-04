@@ -16,6 +16,8 @@ internal object AppType {
 
     fun body(size: Int, bold: Boolean = false): Font = (if (bold) semibold else regular).deriveFont(size.toFloat())
     fun heading(size: Int): Font = display.deriveFont(size.toFloat())
+    private val italicDisplay = display.deriveFont(java.awt.geom.AffineTransform.getShearInstance(-0.15, 0.0))
+    fun race(size: Int): Font = italicDisplay.deriveFont(size.toFloat())
     fun figure(size: Int): Font = heading(size)
 }
 
