@@ -124,6 +124,19 @@ class SimSessionTest {
     }
 
     @Test
+    fun `a drive that makes its track times the first whole lap, as a drive at a known track does (FBBD-542)`() {
+        val store = SimStore(dir)
+        val first = drive(store, laps = 4, day = 0, voice = Heard())
+        assertNotNull(first.finish())
+        Thread.sleep(1_100) // Drive ids are to the second.
+        val next = drive(store, laps = 4, day = 1, voice = Heard())
+        assertNotNull(next.finish())
+        fun lapTimes(d: Drive) = File(store.coachLogDir, "${d.id}.log").readLines().count { "kind=LapTime" in it }
+        assertTrue(lapTimes(next) > 0, "laps are timed at a known track")
+        assertEquals(lapTimes(next), lapTimes(first), "no lap lost to the track being made at the line")
+    }
+
+    @Test
     fun `the model line observes at a layout with laps - its map made from them`() {
         val store = SimStore(dir)
         val first = drive(store, laps = 4, day = 0, voice = Heard())
