@@ -12,6 +12,7 @@ import com.flappedear.betterdriver.timing.geo.GeoPoint
 import com.flappedear.betterdriver.timing.geo.LocalFrame
 import com.flappedear.betterdriver.timing.geo.Xy
 import com.flappedear.betterdriver.timing.geo.distanceMeters
+import com.flappedear.betterdriver.timing.track.Track
 import com.flappedear.betterdriver.timing.track.TrackLine
 import com.flappedear.betterdriver.timing.map.WebMercator
 import com.flappedear.betterdriver.timing.map.WorldPx
@@ -21,6 +22,7 @@ import com.flappedear.vbd.coach.imagery.SatelliteTiles
 import com.flappedear.vbd.coach.imagery.TileId
 import com.flappedear.vbd.bridge.SimTracks
 import com.flappedear.vbd.iracing.SessionFacts
+import com.flappedear.betterdriver.coach.CoachFix
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -256,6 +258,42 @@ class SimSessionTest {
         val line = assertNotNull(session.track).startFinish!!
         val middle = GeoPoint((line.left.lat + line.right.lat) / 2, (line.left.lon + line.right.lon) / 2)
         assertTrue(distanceMeters(middle, GeoPoint(50.0, 19.0)) < 0.01, "the line is at x = 0")
+    }
+
+    /** Keeps what the session gives the coach. */
+    private class Fed : CoachFeed {
+        var track: Track? = null
+        val fixes = mutableListOf<CoachFix>()
+
+        override fun start(track: Track) {
+            this.track = track
+        }
+
+        override fun fix(fix: CoachFix) {
+            fixes += fix
+        }
+
+        override fun awaitIdle() = Unit
+    }
+
+    @Test
+    fun `the coach sees the car cross the line when worked-out positions start just past it (FBBD-542)`() {
+        for (known in listOf(false, true)) {
+            val store = SimStore(File(dir, "known-$known"))
+            val facts = SessionFacts.of(OvalLaps.yaml(17))
+            val frame = LocalFrame(GeoPoint(50.0, 19.0))
+            if (known) SimSession(store, facts, { 0L }).knownLine(TrackLine(frame.toGeo(Xy(0.0, -15.0)), frame.toGeo(Xy(0.0, 15.0))))
+            val fed = Fed()
+            val session = SimSession(store, facts, { 0L }, fed)
+            session.sample(sample(1.0, -1.0, 0.0, 3997.0).copy(lat = Double.NaN, lon = Double.NaN))
+            session.sample(sample(1.1, 2.0, 0.0, 2.0))
+            session.sample(sample(1.2, 6.0, 0.0, 6.0))
+            assertNotNull(fed.track, "known=$known")
+            if (known) assertNotNull(store.tracks.get(SimTracks.coachId(facts)), "the known track was saved")
+            assertEquals(3, fed.fixes.size, "known=$known: a fix before the line, then the two after it")
+            assertTrue(fed.fixes[0].lon < 19.0 && fed.fixes.drop(1).all { it.lon > 19.0 }, "known=$known: ${fed.fixes}")
+            assertEquals(fed.fixes.map { it.tMicros }.sorted(), fed.fixes.map { it.tMicros }, "known=$known: in order")
+        }
     }
 
     @Test

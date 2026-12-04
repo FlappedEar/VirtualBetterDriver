@@ -38,7 +38,7 @@ class SimCoach(
     private val report: (tMicros: Long, kind: String, text: String) -> Unit,
     onStatus: (CoachStatus) -> Unit = {},
     private val layoutId: String? = null,
-) : AutoCloseable {
+) : AutoCloseable, CoachFeed {
     private val thread: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "coach").apply { isDaemon = true } }
 
     /** The model line's sums, one lap after another, never on the coach's thread (FBBD-514). */
@@ -63,7 +63,7 @@ class SimCoach(
     }
 
     /** The session is at [track]; called once, on the session's thread. */
-    fun start(track: Track) {
+    override fun start(track: Track) {
         if (started) return
         started = true
         queued {
@@ -73,12 +73,12 @@ class SimCoach(
     }
 
     /** A fix of the session, in order; never blocks. Fixes before [start] are not the coach's business. */
-    fun fix(fix: CoachFix) {
+    override fun fix(fix: CoachFix) {
         if (started) queued { run.fix(fix) }
     }
 
     /** Waits until the work queued so far is done: for the end of a session, and for tests. */
-    fun awaitIdle() {
+    override fun awaitIdle() {
         thread.submit {}.get()
     }
 
