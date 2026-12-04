@@ -46,6 +46,8 @@ class SimSession(
     private var previousRaw: IracingSample? = null
     private var firstAfterGap: IracingSample? = null
     private var lastUnplaced: IracingSample? = null
+    private var lastFix: CoachFix? = null
+    private var coachStarted = false
 
     /** The track, once known: saved before, or made at the first crossing of the line. */
     var track: Track? = store.tracks.get(SimTracks.coachId(facts))?.takeIf { it.timeable }
@@ -91,6 +93,7 @@ class SimSession(
             inGap = true
             previousKept = null
             previousRaw = null
+            lastFix = null
             return
         }
         if (track == null) {
@@ -106,10 +109,21 @@ class SimSession(
         lastMicros = t
         points += IbtImport.pointOf(s, utcMicros(s.sessionTime), previousKept, segment)
         previousKept = s
+        val f = fix(t, s)
         coach?.let { c ->
-            track?.let(c::start)
-            c.fix(fix(t, s))
+            track?.let { tr ->
+                if (!coachStarted) {
+                    coachStarted = true
+                    c.start(tr)
+                    // A track made at this crossing (FBBD-542): the coach also gets the fix before the line,
+                    // or it misses the crossing and the first whole lap is never timed, and a slower lap after
+                    // it was called the best.
+                    lastFix?.let(c::fix)
+                }
+            }
+            c.fix(f)
         }
+        lastFix = f
     }
 
     /**
