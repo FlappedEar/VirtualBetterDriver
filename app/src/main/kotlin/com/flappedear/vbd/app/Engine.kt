@@ -212,7 +212,7 @@ class Engine(val store: SimStore, private val listener: EngineListener) {
 
     private fun saveVbo(s: ImportedSession): File? = runCatching {
         vboDir.mkdirs()
-        val out = File(vboDir, SessionExport.fileName(s.detection.placeName, s.id))
+        val out = File(vboDir, SessionExport.fileName(store, s.id))
         // The track's place measured from iRacing's .ibt files, if not yet (FBBD-536).
         SessionExport.layoutOf(store, s.id)?.let { layout ->
             runCatching { TrackPlacements.measure(store.paths, layouts = setOf(layout)) }

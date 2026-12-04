@@ -113,6 +113,18 @@ object SessionExport {
     private const val LonChannel = "gnss_lon"
     private const val HeadingChannel = "gnss_heading"
 
+    /**
+     * The file name session [id] of [store] is written under, by the app at the end of a drive and by
+     * `vbd export-vbo` alike, so a re-export replaces the file instead of adding one beside it: the name
+     * of the track it was saved on (FBBD-539).
+     */
+    fun fileName(store: SimStore, id: String): String = fileName(trackName(store, id), id)
+
+    /** The name of the track session [id] of [store] was saved on, if any. */
+    fun trackName(store: SimStore, id: String): String? = runCatching {
+        store.sessions.read(store.sessions.dir(id), samples = false).savedTrackId()?.let { store.tracks.get(it)?.name }
+    }.getOrNull()
+
     /** A file name for session [id] at [track]: "Silverstone GP 20261201-1530.vbo", without characters Windows refuses. */
     fun fileName(track: String?, id: String): String {
         val name = listOfNotNull(track?.takeIf { it.isNotBlank() }, id.take(IdStamp)).joinToString(" ")
