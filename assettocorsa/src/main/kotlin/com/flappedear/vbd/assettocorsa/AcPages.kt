@@ -61,7 +61,7 @@ data class AcPhysics(
     /** AC's gear: 0 reverse, 1 neutral, 2 first. */
     val gear: Int,
     val rpm: Double,
-    /** The steering input, positive to the right; not an angle (about 0.5 in a hairpin, FBBD-535). */
+    /** The wheel as a share of the car's lock, positive to the right (about 0.5 in a hairpin; FBBD-535, FBBD-543). */
     val steerAngle: Double,
     val speedKmh: Double,
     /** accG[0]: across the car, g; negative in a right-hand corner (recorded at Silesia Ring). */

@@ -45,7 +45,8 @@ class AcSamplesTest {
         assertEquals(1929.0 * 0.25, s.lapDist, 1e-9)
         assertEquals(2.0, s.lap)
         assertEquals(9.80665, s.latAccel, 1e-9)
-        assertTrue(s.steeringRad.isNaN(), "steering's unit is not known yet")
+        // A fifth of the lock to the right: 90 degrees of a 900-degree wheel, negative (iRacing's left is positive).
+        assertEquals(-90.0, Math.toDegrees(s.steeringRad), 1e-9)
         assertTrue(s.onTrack)
         assertFalse(s.onPitRoad)
         assertTrue(s.hasPosition)

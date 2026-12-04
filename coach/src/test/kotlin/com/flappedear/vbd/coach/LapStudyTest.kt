@@ -45,6 +45,9 @@ class LapStudyTest {
             assertTrue(throttle.min() < 50.0)
             assertEquals(80.0, brake.max(), 0.5, "brake in %")
             assertEquals(Math.toDegrees(0.5), wheel.max(), 0.5, "steering in degrees")
+            // FBBD-543: the engine and the gear, recorded from the start, now in the study too.
+            assertTrue(lap.rpm.flatten().all { it.value >= 3000.0 } && lap.rpm.flatten().isNotEmpty(), "rpm")
+            assertEquals(setOf(3.0), lap.gear.flatten().map { it.value }.toSet(), "gear")
         }
         if (study.sectors.isNotEmpty()) {
             assertTrue(study.sectors.any { it.diff != null }, "corner times of both laps: ${study.sectors}")
