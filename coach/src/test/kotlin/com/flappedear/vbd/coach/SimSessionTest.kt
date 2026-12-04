@@ -89,6 +89,15 @@ class SimSessionTest {
     }
 
     @Test
+    fun `a kept drive's VBO file is named by the track it was saved on, as the re-export names it (FBBD-539)`() {
+        val store = SimStore(dir)
+        val made = assertNotNull(drive(store, laps = 4, day = 0).finish())
+        val name = SessionExport.fileName(store, made.id)
+        assertEquals(SessionExport.fileName(store.tracks.all().single().name, made.id), name)
+        assertEquals(false, " · " in name, "no layout added after the track's own name")
+    }
+
+    @Test
     fun `a drive makes the track at the first lap and is kept as a timed session there`() {
         val store = SimStore(dir)
         val d = drive(store, laps = 4, day = 0)

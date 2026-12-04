@@ -1,6 +1,5 @@
 package com.flappedear.vbd.cli
 
-import com.flappedear.betterdriver.coach.savedTrackId
 import com.flappedear.vbd.bridge.TrackPlacements
 import com.flappedear.vbd.coach.SessionExport
 import com.flappedear.vbd.coach.SimStore
@@ -40,9 +39,7 @@ internal fun exportVbo(args: List<String>): Int {
     out.mkdirs()
     var failed = 0
     for (s in sessions.sortedBy { it.info.startUtcMillis }) {
-        val track = runCatching { store.sessions.read(s.dir, samples = false).savedTrackId() }.getOrNull()
-            ?.let { store.tracks.get(it)?.name }
-        val file = File(out, SessionExport.fileName(track, s.id))
+        val file = File(out, SessionExport.fileName(store, s.id))
         runCatching { SessionExport.vbo(store, s.id, file) }.fold(
             onSuccess = { println("${s.id}: ${file.path}") },
             onFailure = {
