@@ -12,7 +12,6 @@ import com.flappedear.vbd.coach.voice.JavaSoundPlayer
 import com.flappedear.vbd.coach.voice.SapiRenderer
 import com.flappedear.vbd.coach.imagery.MapKeyStore
 import com.flappedear.vbd.iracing.account.AccountStore
-import com.formdev.flatlaf.FlatDarkLaf
 import java.awt.BorderLayout
 import java.awt.CardLayout
 import java.awt.Color
@@ -21,6 +20,7 @@ import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.GridBagConstraints
+import java.awt.GridLayout
 import java.awt.GridBagLayout
 import java.awt.GraphicsEnvironment
 import java.awt.Rectangle
@@ -51,7 +51,6 @@ import javax.swing.JToggleButton
 import javax.swing.SpinnerNumberModel
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
-import javax.swing.UIManager
 import javax.swing.filechooser.FileNameExtensionFilter
 import javax.swing.table.DefaultTableModel
 
@@ -73,7 +72,7 @@ private object Look {
     }
 
     fun label(text: String, size: Float = 13f, style: Int = Font.PLAIN, color: Color = Text) = JLabel(text).apply {
-        font = font.deriveFont(style, size)
+        font = AppType.body(size.toInt(), style == Font.BOLD)
         foreground = color
     }
 }
@@ -92,7 +91,7 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
     private val sideNav: JComponent
     private val voiceNote = Look.label(" ", 12f, color = Look.Muted)
     private val sessions = DefaultTableModel(arrayOf("Data", "Tor", "Czas trwania", "Sesja"), 0)
-    private val analysis = AnalysisPanel(::export)
+    private val analysis = AnalysisPanel({ showPage("sessions") }, ::export)
     private val navButtons = mutableMapOf<String, JToggleButton>()
     private lateinit var showPage: (String) -> Unit
 
@@ -117,7 +116,7 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
             add(coachPage(), "coach")
         }
         showPage = { key ->
-            navButtons[key]?.isSelected = true
+            navButtons[key]?.apply { isSelected = true; requestFocusInWindow() }
             cards.show(pages, key)
         }
         sideNav = nav { cards.show(pages, it) }
@@ -145,18 +144,53 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
         val panel = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
             background = Look.Nav
-            border = BorderFactory.createEmptyBorder(22, 14, 18, 14)
-            preferredSize = Dimension(220, 0)
+            border = BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, Color(0x303740)),
+                BorderFactory.createEmptyBorder(23, 12, 18, 12))
+            preferredSize = Dimension(170, 0)
         }
-        panel.add(Look.label("<html>Virtual<br>BetterDriver</html>", 17f, Font.BOLD, Look.Accent))
+        panel.add(JPanel(BorderLayout(8, 0)).apply {
+            isOpaque = false
+            alignmentX = LEFT_ALIGNMENT
+            maximumSize = Dimension(Int.MAX_VALUE, 42)
+            add(JLabel(brandIcon()), BorderLayout.WEST)
+            add(JPanel(GridLayout(2, 1)).apply {
+                isOpaque = false
+                add(Look.label("VIRTUAL", 10f, Font.BOLD, Look.Muted))
+                add(Look.label("BetterDriver", 17f, Font.BOLD))
+            })
+        })
         panel.add(Box.createVerticalStrut(24))
         val group = javax.swing.ButtonGroup()
         listOf("drive" to "Jazda", "sessions" to "Sesje", "analysis" to "Analiza", "coach" to "Coach").forEachIndexed { i, (key, name) ->
-            val b = JToggleButton(name).apply {
+            val b = object : JToggleButton(name) {
+                override fun paintComponent(graphics: java.awt.Graphics) {
+                    val g = graphics.create() as java.awt.Graphics2D
+                    g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+                    if (isSelected || model.isRollover) {
+                        g.color = if (isSelected) Color(0x383128) else Color(0x242C35)
+                        g.fillRoundRect(0, 0, width - 1, height - 1, 10, 10)
+                    }
+                    if (isFocusOwner) {
+                        g.color = muted
+                        g.drawRoundRect(1, 1, width - 3, height - 3, 10, 10)
+                    }
+                    g.dispose()
+                    super.paintComponent(graphics)
+                }
+            }.apply {
                 isSelected = i == 0
+                alignmentX = LEFT_ALIGNMENT
+                icon = NavigationIcon(key)
+                iconTextGap = 11
+                margin = Insets(8, 10, 8, 10)
+                isContentAreaFilled = false
+                isBorderPainted = false
+                isFocusPainted = false
+                isOpaque = false
+                addChangeListener { foreground = if (isSelected) amber else ink }
                 horizontalAlignment = SwingConstants.LEFT
                 maximumSize = Dimension(Int.MAX_VALUE, 42)
-                font = font.deriveFont(14f)
+                font = AppType.body(14, true)
                 putClientProperty("JButton.buttonType", "borderless")
                 addActionListener { show(key) }
             }
@@ -177,7 +211,7 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
         border = BorderFactory.createEmptyBorder(22, 26, 22, 26)
         add(JPanel(BorderLayout()).apply {
             isOpaque = false
-            add(Look.label(title, 24f, Font.BOLD), BorderLayout.WEST)
+            add(Look.label(title, 30f, Font.BOLD).apply { font = AppType.heading(30) }, BorderLayout.WEST)
             header?.let { add(it, BorderLayout.EAST) }
         }, BorderLayout.NORTH)
         add(body, BorderLayout.CENTER)
@@ -252,7 +286,10 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
     private fun sessionsPage(): JComponent {
         val table = JTable(sessions).apply {
             setDefaultEditor(Any::class.java, null)
-            rowHeight = 32
+            rowHeight = 38
+            tableHeader.font = AppType.body(13, true)
+            setShowGrid(false)
+            intercellSpacing = Dimension(0, 0)
             fillsViewportHeight = true
         }
         val note = Look.label(" ", 13f, color = Look.Muted)
@@ -310,7 +347,7 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
         val folder = JButton("Otwórz folder danych").apply {
             addActionListener { runCatching { Desktop.getDesktop().open(engine.store.dir.apply { mkdirs() }) } }
         }
-        val buttons = JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply {
+        val buttons = JPanel(GridLayout(2, 3, 8, 6)).apply {
             isOpaque = false
             add(folder)
             add(vboFolder)
@@ -534,10 +571,6 @@ class MainWindow(store: SimStore) : JFrame("Virtual BetterDriver"), EngineListen
 
 fun main(args: Array<String>) {
     val dir = args.indexOf("--data").takeIf { it >= 0 }?.let { java.io.File(args[it + 1]) } ?: SimStore.defaultDir()
-    FlatDarkLaf.setup()
-    UIManager.put("Component.accentColor", Look.Accent)
-    UIManager.put("Panel.background", Look.Ground)
-    UIManager.put("Table.background", Look.Panel)
-    UIManager.put("ToggleButton.selectedBackground", Color(0x212833))
+    configureAppearance()
     SwingUtilities.invokeLater { MainWindow(SimStore(dir)).isVisible = true }
 }

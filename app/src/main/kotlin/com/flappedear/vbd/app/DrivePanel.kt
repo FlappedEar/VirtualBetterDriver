@@ -7,7 +7,6 @@ import java.awt.CardLayout
 import java.awt.Component
 import java.awt.Dimension
 import java.awt.FlowLayout
-import java.awt.Font
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.GridLayout
@@ -47,16 +46,18 @@ internal fun lapTime(micros: Long?): String {
 
 internal fun label(text: String, size: Int, color: Color = ink, bold: Boolean = false) = JLabel(text).apply {
     putClientProperty("html.disable", true)
-    font = Font(Font.SANS_SERIF, if (bold) Font.BOLD else Font.PLAIN, size)
+    font = AppType.body(size, bold)
     foreground = color
 }
 
 internal fun digits(text: String, size: Int, color: Color = ink) = label(text, size, color).apply {
-    font = Font(Font.MONOSPACED, Font.BOLD, size)
+    font = AppType.figure(size)
 }
 
 internal fun panel(layout: java.awt.LayoutManager) = JPanel(layout).apply { isOpaque = false }
 internal fun pad(y: Int, x: Int) = BorderFactory.createEmptyBorder(y, x, y, x)
+
+internal fun brandIcon(): Icon = Mark(Symbol.BRAND, amber)
 
 private enum class Symbol { BRAND, SOUND, MUTED, PIN, EXPAND, SHRINK }
 
@@ -177,7 +178,7 @@ internal class DrivePanel(onMute: () -> Unit, onPin: () -> Unit, onResize: () ->
         isOpaque = false
         lineWrap = true
         wrapStyleWord = true
-        font = Font(Font.SANS_SERIF, Font.BOLD, 21)
+        font = AppType.heading(21)
         foreground = ink
         border = null
     }
