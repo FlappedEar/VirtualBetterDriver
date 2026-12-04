@@ -149,10 +149,22 @@ object Takeaways {
             TakeawayLesson.OneOff ->
                 "$n: problem z okr. ${c.firstProblem!!.lapNumber} był jednorazowy; Twoja szybsza wersja z okr. $lap " +
                     "zadziałała, zostań przy niej."
-            TakeawayLesson.RepeatBest ->
-                "$n: jedź jak na okr. $lap; zwykle tracisz tam ${s(c.cleanLossSeconds!!)}."
+            TakeawayLesson.Change -> changes(c)?.let { "$n: $it, jak na okr. $lap." } ?: repeatBest(c)
+            TakeawayLesson.RepeatBest -> repeatBest(c)
             TakeawayLesson.Steady -> "$n: równo, bez zmian."
         }
+    }
+
+    /** What the best pass did differently (FBBD-540), lower case: "więcej prędkości na wejściu (o ok. 6 km/h), …". */
+    private fun changes(c: CornerTakeaway): String? =
+        c.changes.mapNotNull(SessionReports::changeText).takeIf { it.isNotEmpty() }
+            ?.joinToString(", ") { it.replaceFirstChar(Char::lowercase) }
+
+    /** Drive it as the best pass, and why no single difference is named (FBBD-540: the line, or too few passes). */
+    private fun repeatBest(c: CornerTakeaway): String {
+        val why = SessionReports.noChangeText(c.noChange, c.compared).let { if (it.isEmpty()) "" else " $it." }
+        val loss = c.cleanLossSeconds?.let { "; zwykle tracisz tam ${s(it)}" }.orEmpty()
+        return "${name(c)}: jedź jak na okr. ${c.best.lapNumber}$loss.$why"
     }
 
     private fun name(c: CornerTakeaway) = SessionReports.polishName(c.name)
