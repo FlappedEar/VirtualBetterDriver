@@ -30,7 +30,9 @@ typealias Trace = List<List<ChartPoint>>
 /**
  * One lap of a [LapStudy]: its line on the map ([line], metres east and north of the axis origin, each
  * point with its distance, speed and, for the studied lap, the time gained or lost there) and its
- * channels by distance: speed (km/h), throttle and brake (%), the steering wheel (degrees, positive left).
+ * channels by distance: speed (km/h), throttle and brake (%), the steering wheel (degrees, positive left),
+ * the engine (rev/min) and the gear (FBBD-543: 0 neutral, -1 reverse; a whole number, to be drawn in steps).
+ * A channel the session lacks is empty.
  */
 data class StudyLap(
     val index: Int,
@@ -42,6 +44,8 @@ data class StudyLap(
     val brake: Trace,
     val steering: Trace,
     val states: List<DrivingStateRun>,
+    val rpm: Trace = emptyList(),
+    val gear: Trace = emptyList(),
 )
 
 /** A corner or straight timed on both laps; [mine] and [reference] are null where it is not fully covered. */
@@ -120,6 +124,9 @@ internal fun lapStudy(analysis: SessionAnalysis, session: TelemetrySession, mine
     val throttle = session.channel(Aliases.THROTTLE) ?: session.channels["throttle"]
     val brake = session.channel(Aliases.BRAKE) ?: session.channels["brake"]
     val steering = vehicleChannel(session, VehicleChannel.SteeringAngle) ?: session.channels["steering_angle"]
+    // Recorded by every sim since FBBD-492 ("rpm", "gear"), so far not charted (FBBD-543).
+    val rpm = vehicleChannel(session, VehicleChannel.Rpm) ?: session.channels["rpm"]
+    val gear = session.channels["gear"]
     fun lap(i: Int, line: List<List<MapPoint>>) = StudyLap(
         index = i,
         number = laps[i].number,
@@ -130,6 +137,8 @@ internal fun lapStudy(analysis: SessionAnalysis, session: TelemetrySession, mine
         brake = byDistance(brake, analysis.traces[i], scale = percentScale(brake)),
         steering = byDistance(steering, analysis.traces[i]),
         states = analysis.drivingStates.getOrNull(i)?.runs.orEmpty(),
+        rpm = byDistance(rpm, analysis.traces[i]),
+        gear = byDistance(gear, analysis.traces[i]),
     )
     val times = analysis.lapTimes
     val sectors = analysis.segments?.segments.orEmpty().map { seg ->

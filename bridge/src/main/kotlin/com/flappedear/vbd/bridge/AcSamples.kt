@@ -19,6 +19,12 @@ import kotlin.math.floor
 class AcSamples(
     anchor: GeoPoint = DefaultAnchor,
     private val axes: Axes = Axes.Default,
+    /**
+     * Half the car's wheel travel, lock to lock, in degrees (FBBD-543): what a steerAngle of 1 turns the
+     * in-game wheel by. The GT86 turns 900 degrees lock to lock in the game (Arek, 2026-12-04, whatever his
+     * own wheel's range: the game maps it), as most road cars do; a car with a different lock is off by its ratio.
+     */
+    private val steerHalfLockDeg: Double = DefaultHalfLockDeg,
 ) {
     /** How AC's world (x, z across the ground, y up) lies on a map, east and north. */
     enum class Axes {
@@ -97,9 +103,9 @@ class AcSamples(
             speedMs = p.speedKmh / KmhPerMs,
             throttle = p.gas,
             brake = p.brake,
-            // AC1's steerAngle is the driver's input, positive to the right, not an angle: about 0.5 in a hairpin,
-            // 0.25 in a fast corner (FBBD-535, recorded at Silesia Ring). Degrees need the car's lock: left out.
-            steeringRad = Double.NaN,
+            // AC1's steerAngle is the wheel as a share of the car's lock, positive to the right (FBBD-543): about
+            // 0.5 in a hairpin at Silesia Ring. As degrees of the car's wheel, positive left as iRacing's.
+            steeringRad = Math.toRadians(-p.steerAngle * steerHalfLockDeg),
             rpm = p.rpm,
             // AC counts 0 reverse, 1 neutral; iRacing -1 and 0.
             gear = (p.gear - 1).toDouble(),
@@ -114,6 +120,8 @@ class AcSamples(
     }
 
     companion object {
+        const val DefaultHalfLockDeg = 450.0
+
         /** Where AC's world is placed: a fixed place, as for an iRacing track without its own. */
         val DefaultAnchor = GeoPoint(45.0, 10.0)
 
