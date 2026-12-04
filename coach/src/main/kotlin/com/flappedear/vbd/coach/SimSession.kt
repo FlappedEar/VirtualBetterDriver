@@ -34,7 +34,7 @@ class SimSession(
     private val store: SimStore,
     private val facts: SessionFacts,
     private val utcMicros: (sessionTime: Double) -> Long,
-    private val coach: SimCoach? = null,
+    private val coach: CoachFeed? = null,
     private val rateHz: Double = IbtImport.DefaultRateHz,
 ) {
     private val points = mutableListOf<ImportPoint>()
@@ -48,6 +48,9 @@ class SimSession(
     private var lastUnplaced: IracingSample? = null
     private var lastFix: CoachFix? = null
     private var coachStarted = false
+
+    /** The first kept sample after a gap when it is just past the line, and its fix: held for the coach until the next. */
+    private var held: Pair<IracingSample, CoachFix>? = null
 
     /** The track, once known: saved before, or made at the first crossing of the line. */
     var track: Track? = store.tracks.get(SimTracks.coachId(facts))?.takeIf { it.timeable }
@@ -94,8 +97,11 @@ class SimSession(
             previousKept = null
             previousRaw = null
             lastFix = null
+            held = null
             return
         }
+        // Checked before the line is placed from it: that forgets the crossing.
+        val pastLine = inGap && justPastLine(s)
         if (track == null) {
             val line = if (raw != null) SimTracks.crossing(raw, s) ?: lineAfterGap(s) else lineAfterGap(s)
             line?.let { track = store.tracks.save(newTrack(it)) }
@@ -110,20 +116,49 @@ class SimSession(
         points += IbtImport.pointOf(s, utcMicros(s.sessionTime), previousKept, segment)
         previousKept = s
         val f = fix(t, s)
-        coach?.let { c ->
-            track?.let { tr ->
-                if (!coachStarted) {
-                    coachStarted = true
-                    c.start(tr)
-                    // A track made at this crossing (FBBD-542): the coach also gets the fix before the line,
-                    // or it misses the crossing and the first whole lap is never timed, and a slower lap after
-                    // it was called the best.
-                    lastFix?.let(c::fix)
-                }
-            }
-            c.fix(f)
-        }
+        coach?.let { c -> feed(c, s, f, pastLine) }
         lastFix = f
+    }
+
+    /**
+     * Gives the coach kept sample [s] as [f], starting it at the track once known. The coach must see the
+     * car cross the line, or the first whole lap is never timed and a slower one after it is called the
+     * best (FBBD-542): at a track made at this crossing it also gets the fix before the line; when the
+     * first sample after a gap is already just past the line ([pastLine]: worked-out positions start
+     * there, or a reset), that sample waits for the next one, and the coach gets a fix as far before the
+     * line as the next one is after it.
+     */
+    private fun feed(c: CoachFeed, s: IracingSample, f: CoachFix, pastLine: Boolean) {
+        if (pastLine) {
+            held = s to f
+            return
+        }
+        val waiting = held
+        held = null
+        track?.let { tr ->
+            if (!coachStarted) {
+                coachStarted = true
+                c.start(tr)
+                if (waiting == null) lastFix?.let(c::fix)
+            }
+        }
+        if (!coachStarted) return
+        waiting?.let { (a, fa) ->
+            val before = a.copy(lat = 2 * a.lat - s.lat, lon = 2 * a.lon - s.lon)
+            c.fix(fix(2 * fa.tMicros - f.tMicros, before))
+            c.fix(fa)
+        }
+        c.fix(f)
+    }
+
+    /**
+     * Whether [s], the first sample with a position after a gap, is just past the line: the sample before
+     * it was on track a moment earlier, near the end of the lap, without a position (FBBD-499).
+     */
+    private fun justPastLine(s: IracingSample): Boolean {
+        val u = lastUnplaced ?: return false
+        return u.onTrack && !u.onPitRoad && !s.onPitRoad && s.sessionTime - u.sessionTime < MaxStepSeconds &&
+            u.lapDist - s.lapDist > MinDropMeters && s.lapDist < LineAfterGapMeters
     }
 
     /**
@@ -137,12 +172,7 @@ class SimSession(
         if (a == null) {
             // Only right after a crossing seen without a position: the sample before was on track, a
             // moment earlier, near the end of the lap.
-            val u = lastUnplaced
-            if (u != null && u.onTrack && !u.onPitRoad && !s.onPitRoad && s.sessionTime - u.sessionTime < MaxStepSeconds &&
-                u.lapDist - s.lapDist > MinDropMeters && s.lapDist < LineAfterGapMeters
-            ) {
-                firstAfterGap = s
-            }
+            if (justPastLine(s)) firstAfterGap = s
             return null
         }
         val before = a.copy(lat = 2 * a.lat - s.lat, lon = 2 * a.lon - s.lon, lapDist = a.lapDist + SyntheticLapMeters)
